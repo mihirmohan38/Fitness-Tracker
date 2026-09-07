@@ -1,4 +1,4 @@
-import { index, integer, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 export const programs = sqliteTable("programs", {
   id: text("id").primaryKey(),
@@ -74,8 +74,22 @@ export const activities = sqliteTable(
   (table) => [uniqueIndex("activities_block_key_unique").on(table.blockId, table.activityKey)],
 );
 
+export const weekAdjustments = sqliteTable(
+  "week_adjustments",
+  {
+    programId: text("program_id").notNull().references(() => programs.id),
+    weekStart: text("week_start").notNull(),
+    mappingJson: text("mapping_json").notNull().default("{}"),
+    previousMappingJson: text("previous_mapping_json"),
+    revision: integer("revision").notNull().default(0),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.programId, table.weekStart] })],
+);
+
 export type ProgramRow = typeof programs.$inferSelect;
 export type DayRow = typeof days.$inferSelect;
 export type BlockRow = typeof blocks.$inferSelect;
 export type SetRow = typeof sets.$inferSelect;
 export type ActivityRow = typeof activities.$inferSelect;
+export type WeekAdjustmentRow = typeof weekAdjustments.$inferSelect;

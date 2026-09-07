@@ -57,3 +57,20 @@ export const activityWriteSchema = z.object({
   details,
   completed: z.boolean().optional(),
 });
+
+const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+
+export const weekAdjustmentSchema = z.discriminatedUnion("action", [
+  z.object({
+    action: z.literal("swap"),
+    weekStart: isoDate,
+    fromDate: isoDate,
+    toDate: isoDate,
+    expectedRevision: z.number().int().nonnegative(),
+  }),
+  z.object({
+    action: z.literal("undo"),
+    weekStart: isoDate,
+    expectedRevision: z.number().int().nonnegative(),
+  }),
+]);

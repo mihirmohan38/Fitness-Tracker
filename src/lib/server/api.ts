@@ -1,11 +1,68 @@
 import { NextResponse } from "next/server";
 import { ZodError } from "zod";
 
+export class StaleWeekError extends Error {
+  constructor() {
+    super("This week changed. Review it again before swapping.");
+    this.name = "StaleWeekError";
+  }
+}
+
+const BAD_REQUEST_PATTERNS = [
+  /(?:query parameter|input|field).+required/i,
+  /\brequires?\b/i,
+  /must be/i,
+  /only future/i,
+  /outside the active .+ range/i,
+  /not prescribed/i,
+  /already started or recorded/i,
+  /no longer available/i,
+  /cannot be swapped/i,
+  /choose (?:again|two different dates)/i,
+  /there is no swap available/i,
+  /undo is no longer available/i,
+];
+
+function errorCode(error: Error) {
+  const code = (error as Error & { code?: unknown }).code;
+  return typeof code === "string" ? code : "";
+}
+
+function operationalStatus(error: Error): { status: number; code: string; message: string } | null {
+  const code = errorCode(error);
+  const detail = `${error.name} ${code} ${error.message}`;
+  if (/timeout|timed out|ETIMEDOUT/i.test(detail)) {
+    return { status: 504, code: "DATABASE_TIMEOUT", message: "The database timed out. Try again." };
+  }
+  if (/ECONNREFUSED|ECONNRESET|ENETUNREACH|EHOSTUNREACH|57P0[123]|connection (?:closed|ended|refused)|DATABASE_URL is required|No active training program/i.test(detail)) {
+    return { status: 503, code: "SERVICE_UNAVAILABLE", message: "The service is temporarily unavailable. Try again." };
+  }
+  return null;
+}
+
 export function apiError(error: unknown): NextResponse {
   if (error instanceof ZodError) {
     return NextResponse.json({ error: { code: "INVALID_INPUT", message: "Request input is invalid.", issues: error.issues } }, { status: 400 });
   }
-  const message = error instanceof Error ? error.message : "Unexpected server error.";
-  const status = /not found/i.test(message) ? 404 : 400;
-  return NextResponse.json({ error: { code: status === 404 ? "NOT_FOUND" : "BAD_REQUEST", message } }, { status });
+  if (error instanceof SyntaxError) {
+    return NextResponse.json({ error: { code: "INVALID_JSON", message: "Request body is not valid JSON." } }, { status: 400 });
+  }
+  if (error instanceof StaleWeekError) {
+    return NextResponse.json({ error: { code: "STALE_WEEK", message: error.message } }, { status: 409 });
+  }
+  if (error instanceof Error) {
+    const operational = operationalStatus(error);
+    if (operational) return NextResponse.json({ error: { code: operational.code, message: operational.message } }, { status: operational.status });
+    if (/not found/i.test(error.message)) {
+      return NextResponse.json({ error: { code: "NOT_FOUND", message: error.message } }, { status: 404 });
+    }
+    if (/week changed while saving/i.test(error.message)) {
+      return NextResponse.json({ error: { code: "CONFLICT", message: error.message } }, { status: 409 });
+    }
+    if (BAD_REQUEST_PATTERNS.some((pattern) => pattern.test(error.message))) {
+      return NextResponse.json({ error: { code: "BAD_REQUEST", message: error.message } }, { status: 400 });
+    }
+  }
+  console.error("Unhandled API error", error);
+  return NextResponse.json({ error: { code: "INTERNAL_ERROR", message: "The server could not complete the request. Try again." } }, { status: 500 });
 }

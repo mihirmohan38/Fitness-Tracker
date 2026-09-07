@@ -12,8 +12,10 @@ export async function migrateProduction(): Promise<void> {
   if (!connectionString) throw new Error("DIRECT_URL is required to apply Supabase migrations.");
   const sql = postgres(connectionString, { max: 1 });
   try {
-    const migrationPath = path.join(process.cwd(), "supabase", "migrations", "20260907110000_initial_training_log.sql");
-    await sql.unsafe(fs.readFileSync(migrationPath, "utf8"));
+    for (const filename of ["20260907110000_initial_training_log.sql", "20260907130000_week_adjustments.sql"]) {
+      const migrationPath = path.join(process.cwd(), "supabase", "migrations", filename);
+      await sql.unsafe(fs.readFileSync(migrationPath, "utf8"));
+    }
   } finally {
     await sql.end();
   }

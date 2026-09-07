@@ -1,0 +1,77 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { textDate } from "@/lib/server/production-data";
+
+import { hasPostgresTestDatabase, withIsolatedPostgres } from "./postgres-test-database";
+
+test("checked-in migrations build an isolated PostgreSQL database", {
+  skip: !hasPostgresTestDatabase(),
+}, async () => {
+  await withIsolatedPostgres(async ({ sql }) => {
+    const tables = await sql<{ table_name: string }[]>`
+      select table_name
+      from information_schema.tables
+      where table_schema = 'public'
+      order by table_name
+    `;
+
+    const tableNames = new Set(tables.map((row) => row.table_name));
+    for (const requiredTable of ["activities", "blocks", "days", "programs", "sets", "week_adjustments"]) {
+      assert.ok(tableNames.has(requiredTable), `missing migrated table: ${requiredTable}`);
+    }
+
+    const indexes = await sql<{ indexname: string }[]>`
+      select indexname
+      from pg_indexes
+      where schemaname = 'public'
+      order by indexname
+    `;
+    const indexNames = new Set(indexes.map((row) => row.indexname));
+    assert.ok(indexNames.has("days_date_key"));
+    assert.ok(indexNames.has("blocks_day_id_block_key_key"));
+    assert.ok(indexNames.has("sets_block_id_exercise_key_set_number_key"));
+    assert.ok(indexNames.has("week_adjustments_pkey"));
+  });
+});
+
+test("PostgreSQL date values normalize without a timezone shift", {
+  skip: !hasPostgresTestDatabase(),
+}, async () => {
+  await withIsolatedPostgres(async ({ sql }) => {
+    await sql`
+      insert into programs (id, name, version, starts_on, plan_json, active)
+      values ('date-test', 'Date Test', 'v1', '2026-09-07', '{}'::jsonb, true)
+    `;
+    await sql`
+      insert into days (id, date, program_id)
+      values ('day_2026-09-07', '2026-09-07', 'date-test')
+    `;
+
+    const [row] = await sql<{ date: unknown; date_text: string }[]>`
+      select date, date::text as date_text
+      from days
+      where id = 'day_2026-09-07'
+    `;
+
+    assert.equal(row.date_text, "2026-09-07");
+    assert.equal(textDate(row.date), "2026-09-07");
+  });
+});
+
+test("production SQL is valid with prepared statements disabled", {
+  skip: !hasPostgresTestDatabase(),
+}, async () => {
+  await withIsolatedPostgres(async ({ sql }) => {
+    const [settings] = await sql<{ database_name: string; server_version: string }[]>`
+      select current_database() as database_name, current_setting('server_version') as server_version
+    `;
+    const preparedStatements = await sql<{ name: string }[]>`
+      select name from pg_prepared_statements
+    `;
+
+    assert.match(settings.database_name, /^training_log_test_/);
+    assert.match(settings.server_version, /^\d+/);
+    assert.equal(preparedStatements.length, 0);
+  });
+});

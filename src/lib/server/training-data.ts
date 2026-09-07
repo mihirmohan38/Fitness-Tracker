@@ -1,9 +1,11 @@
+import { randomUUID } from "node:crypto";
+
 import { and, asc, desc, eq, gte, lt, lte, sql } from "drizzle-orm";
 
-import { blockOnePlan, lowerABlock, lowerBBlock, planForDay, type BlockOnePlan, type PlanBlock } from "@/data/block-1";
+import { blockOneMovementPolicy, blockOnePlan, lowerABlock, lowerBBlock, type BlockOnePlan, type PlanBlock } from "@/data/block-1";
 import { getDatabase, type TrainingDatabase } from "@/db/client";
 import { migrate } from "@/db/migrate";
-import { activities, blocks, days, programs, sets, type ActivityRow, type BlockRow, type SetRow } from "@/db/schema";
+import { activities, blocks, days, programs, sets, weekAdjustments, type ActivityRow, type BlockRow, type SetRow } from "@/db/schema";
 import { seed } from "@/db/seed";
 import type {
   ActivityEntry,
@@ -23,7 +25,33 @@ import type {
   TodayResponse,
   TrainingBlock,
   WeeklyReportResponse,
+  WeekAdjustmentInput,
+  WeekAdjustmentResponse,
+  WeekScheduleDay,
+  WeekScheduleResponse,
 } from "@/lib/contracts";
+import { StaleWeekError } from "@/lib/server/api";
+import {
+  addCalendarDays,
+  assertIsoDate,
+  assertProgramWeek,
+  bundleBlocks,
+  calendarDayName,
+  calendarDaysBetween,
+  chicagoDate,
+  compactMapping,
+  dateBoundBlocks,
+  expandedMapping,
+  mappingChangedDates,
+  movableDates,
+  originForDate,
+  parseWeekMapping,
+  resolvedBlocksForDate,
+  weekStartForDate,
+  type BundleOrigin,
+  type WeekMapping,
+  type ResolvedPlanBlock,
+} from "@/lib/week-schedule";
 
 const terminalStatuses = new Set<BlockStatus>(["complete", "partial", "skipped", "replaced"]);
 let runtimeReady = false;
@@ -49,24 +77,19 @@ function parseJson<T>(value: string | null, fallback: T): T {
 }
 
 function dayName(date: string): string {
-  const names = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-  return names[new Date(`${date}T00:00:00Z`).getUTCDay()];
+  return calendarDayName(date);
 }
 
 function daysBetween(from: string, to: string): number {
-  return Math.floor((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
+  return calendarDaysBetween(from, to);
 }
 
 function addDays(date: string, count: number): string {
-  const value = new Date(`${date}T00:00:00Z`);
-  value.setUTCDate(value.getUTCDate() + count);
-  return value.toISOString().slice(0, 10);
+  return addCalendarDays(date, count);
 }
 
 export function assertDate(value: string): void {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || Number.isNaN(Date.parse(`${value}T00:00:00Z`))) {
-    throw new Error("Date must use YYYY-MM-DD.");
-  }
+  assertIsoDate(value);
 }
 
 function activePlan(db: TrainingDatabase): BlockOnePlan {
@@ -98,34 +121,64 @@ function lowerKeyForDate(db: TrainingDatabase, date: string): "lower_a" | "lower
   return Number(completed) % 2 === 0 ? "lower_a" : "lower_b";
 }
 
-function ensureDay(db: TrainingDatabase, date: string): { id: string; plan: BlockOnePlan; plannedBlocks: PlanBlock[] } {
+function readMapping(db: TrainingDatabase, plan: BlockOnePlan, weekStart: string): { mapping: WeekMapping; previous: WeekMapping | null; revision: number } {
+  const row = db.select().from(weekAdjustments).where(and(eq(weekAdjustments.programId, plan.id), eq(weekAdjustments.weekStart, weekStart))).get();
+  return row
+    ? { mapping: parseWeekMapping(parseJson(row.mappingJson, null), weekStart), previous: row.previousMappingJson ? parseWeekMapping(parseJson(row.previousMappingJson, null), weekStart) : null, revision: row.revision }
+    : { mapping: {}, previous: null, revision: 0 };
+}
+
+function resolvedPlan(db: TrainingDatabase, plan: BlockOnePlan, date: string, mapping?: WeekMapping): ResolvedPlanBlock[] {
+  const weekStart = weekStartForDate(plan, date);
+  const saved = mapping ?? readMapping(db, plan, weekStart).mapping;
+  const origin = movableDates(weekStart).includes(date) ? originForDate(weekStart, date, saved) : null;
+  const lower = origin?.lowerVariant ?? lowerKeyForDate(db, origin?.originDate ?? date);
+  return resolvedBlocksForDate(weekStart, date, saved, lower);
+}
+
+function pristineBlock(db: TrainingDatabase, block: BlockRow): boolean {
+  if (block.status !== "not_started" || block.startedAt || block.completedAt || block.replacement || block.note?.trim()) return false;
+  if (db.select({ id: sets.id }).from(sets).where(eq(sets.blockId, block.id)).limit(1).get()) return false;
+  return !db.select({ id: activities.id }).from(activities).where(eq(activities.blockId, block.id)).limit(1).get();
+}
+
+function reconcileDay(db: TrainingDatabase, plan: BlockOnePlan, date: string, mapping: WeekMapping): { id: string; plannedBlocks: PlanBlock[] } {
+  const id = `day_${date}`;
+  db.insert(days).values({ id, date, programId: plan.id }).onConflictDoNothing().run();
+  const resolved = resolvedPlan(db, plan, date, mapping);
+  const expected = new Map(resolved.map((item) => [item.block.key, item]));
+  const knownMovable = new Set<string>(Object.values(blockOneMovementPolicy).flat());
+  for (const existing of db.select().from(blocks).where(eq(blocks.dayId, id)).all()) {
+    if (expected.has(existing.blockKey) || !knownMovable.has(existing.blockKey)) continue;
+    if (!pristineBlock(db, existing)) throw new Error("Training already started or recorded.");
+    db.delete(blocks).where(eq(blocks.id, existing.id)).run();
+  }
+  for (const item of resolved) {
+    const existing = db.select().from(blocks).where(and(eq(blocks.dayId, id), eq(blocks.blockKey, item.block.key))).get();
+    if (existing) continue;
+    db.insert(blocks).values({
+      id: item.role === "movable_bundle" ? `block_${randomUUID()}` : `${date}_${item.block.key}`,
+      dayId: id,
+      blockKey: item.block.key,
+      status: "not_started",
+    }).run();
+  }
+  return { id, plannedBlocks: resolved.map((item) => item.block) };
+}
+
+function ensureDayInside(db: TrainingDatabase, date: string): { id: string; plan: BlockOnePlan; plannedBlocks: PlanBlock[] } {
   assertDate(date);
   const plan = activePlan(db);
   const offset = daysBetween(plan.startsOn, date);
   if (offset < 0 || offset >= plan.totalWeeks * 7) throw new Error("Date is outside the active Block 1 range.");
+  const weekStart = weekStartForDate(plan, date);
+  db.insert(weekAdjustments).values({ programId: plan.id, weekStart, mappingJson: "{}", revision: 0, updatedAt: new Date().toISOString() }).onConflictDoNothing().run();
+  const result = reconcileDay(db, plan, date, readMapping(db, plan, weekStart).mapping);
+  return { ...result, plan };
+}
 
-  const id = `day_${date}`;
-  db.insert(days).values({ id, date, programId: plan.id }).onConflictDoNothing().run();
-
-  let lowerKey = lowerKeyForDate(db, date);
-  if (dayName(date) === "Sunday") {
-    const existingLower = db.select().from(blocks).where(and(eq(blocks.dayId, id), sql`${blocks.blockKey} in ('lower_a', 'lower_b')`)).get();
-    if (existingLower && existingLower.blockKey !== lowerKey) {
-      const hasEvidence = db.select({ count: sql<number>`count(*)` }).from(sets).where(eq(sets.blockId, existingLower.id)).get()?.count
-        || db.select({ count: sql<number>`count(*)` }).from(activities).where(eq(activities.blockId, existingLower.id)).get()?.count;
-      if (existingLower.status === "not_started" && !hasEvidence) db.delete(blocks).where(eq(blocks.id, existingLower.id)).run();
-      else lowerKey = existingLower.blockKey as "lower_a" | "lower_b";
-    }
-  }
-  const plannedBlocks = planForDay(dayName(date), lowerKey);
-  for (const planned of plannedBlocks) {
-    const blockId = `${date}_${planned.key}`;
-    db.insert(blocks)
-      .values({ id: blockId, dayId: id, blockKey: planned.key, status: "not_started" })
-      .onConflictDoNothing()
-      .run();
-  }
-  return { id, plan, plannedBlocks };
+function ensureDay(db: TrainingDatabase, date: string): { id: string; plan: BlockOnePlan; plannedBlocks: PlanBlock[] } {
+  return db.$client.transaction(() => ensureDayInside(db, date)).immediate();
 }
 
 function setEntry(row: SetRow): SetEntry {
@@ -160,9 +213,8 @@ function activityEntry(row: ActivityRow): ActivityEntry {
   };
 }
 
-function findPlanBlock(plan: BlockOnePlan, date: string, blockKey: string): PlanBlock {
-  const lowerKey = blockKey === "lower_b" ? "lower_b" : "lower_a";
-  const planned = planForDay(dayName(date), lowerKey).find((item) => item.key === blockKey);
+function findPlanBlock(db: TrainingDatabase, plan: BlockOnePlan, date: string, blockKey: string): ResolvedPlanBlock {
+  const planned = resolvedPlan(db, plan, date).find((item) => item.block.key === blockKey);
   if (!planned) throw new Error(`Block ${blockKey} is not prescribed for ${date}.`);
   return planned;
 }
@@ -250,7 +302,8 @@ function resolvedBaseline(db: TrainingDatabase, date: string, activity: PlanBloc
 }
 
 function hydrateBlock(db: TrainingDatabase, plan: BlockOnePlan, date: string, row: BlockRow): TrainingBlock {
-  const planned = findPlanBlock(plan, date, row.blockKey);
+  const resolved = findPlanBlock(db, plan, date, row.blockKey);
+  const planned = resolved.block;
   return {
     id: row.id,
     dayId: row.dayId,
@@ -273,6 +326,12 @@ function hydrateBlock(db: TrainingDatabase, plan: BlockOnePlan, date: string, ro
       activities: db.select().from(activities).where(eq(activities.blockId, row.id)).orderBy(asc(activities.id)).all().map(activityEntry),
     },
     previousPerformance: previousPerformance(db, row, date),
+    schedule: {
+      role: resolved.role,
+      plannedDate: resolved.plannedDate,
+      scheduledDate: date,
+      adjusted: resolved.plannedDate !== date,
+    },
   };
 }
 
@@ -283,7 +342,7 @@ function allBlocksForDate(db: TrainingDatabase, plan: BlockOnePlan, date: string
     .innerJoin(days, eq(days.id, blocks.dayId))
     .where(eq(days.date, date))
     .all();
-  const order = planForDay(dayName(date), rows.some((r) => r.block.blockKey === "lower_b") ? "lower_b" : "lower_a").map((b) => b.key);
+  const order = resolvedPlan(db, plan, date).map((item) => item.block.key);
   return rows.map((r) => hydrateBlock(db, plan, date, r.block)).sort((a, b) => order.indexOf(a.blockKey) - order.indexOf(b.blockKey));
 }
 
@@ -309,6 +368,7 @@ export function getToday(date: string, suppliedDb?: TrainingDatabase): TodayResp
     laterBlocks: open.filter((block) => block.id !== nextMain?.id && block.category !== "optional"),
     optionalBlocks: open.filter((block) => block.id !== nextMain?.id && block.category === "optional"),
     completedBlocks,
+    weekSchedule: getWeekSchedule(weekStartForDate(ensured.plan, date), db),
   };
 }
 
@@ -320,32 +380,216 @@ export function getBlock(blockId: string, suppliedDb?: TrainingDatabase): { bloc
   return { block: hydrateBlock(db, plan, found.date, found.block), date: found.date, program: programSummary(plan, found.date) };
 }
 
+function bundleRows(db: TrainingDatabase, date: string, mapping: WeekMapping, plan: BlockOnePlan): BlockRow[] {
+  const weekStart = weekStartForDate(plan, date);
+  const origin = originForDate(weekStart, date, mapping);
+  const concrete = calendarDayName(origin.originDate) === "Sunday" && !origin.lowerVariant
+    ? { ...origin, lowerVariant: lowerKeyForDate(db, origin.originDate) }
+    : origin;
+  const keys = new Set(bundleBlocks(concrete).map((block) => block.key));
+  return db.select({ block: blocks }).from(blocks).innerJoin(days, eq(days.id, blocks.dayId)).where(eq(days.date, date)).all()
+    .map((item) => item.block).filter((block) => keys.has(block.blockKey));
+}
+
+function bundleIsPristine(db: TrainingDatabase, date: string, mapping: WeekMapping, plan: BlockOnePlan): boolean {
+  return bundleRows(db, date, mapping, plan).every((block) => pristineBlock(db, block));
+}
+
+function removeMovableBundle(db: TrainingDatabase, date: string, mapping: WeekMapping, plan: BlockOnePlan): void {
+  const rows = bundleRows(db, date, mapping, plan);
+  if (!rows.every((block) => pristineBlock(db, block))) throw new Error("Training already started or recorded.");
+  for (const block of rows) {
+    const result = db.delete(blocks).where(eq(blocks.id, block.id)).run();
+    if (result.changes !== 1) throw new Error("The week changed while saving.");
+  }
+}
+
+function anchoredReason(key: string): "daily" | "fixed_event" | "linked_check_in" {
+  if (key === "flexibility") return "daily";
+  if (key === "knee_checkin_from_tuesday") return "linked_check_in";
+  return "fixed_event";
+}
+
+function weekSchedule(
+  db: TrainingDatabase,
+  plan: BlockOnePlan,
+  weekStart: string,
+  state: ReturnType<typeof readMapping>,
+  today: string,
+): WeekScheduleResponse {
+  assertProgramWeek(plan, weekStart);
+  const movable = new Set(movableDates(weekStart));
+  const daysForWeek: WeekScheduleDay[] = Array.from({ length: 7 }, (_, offset) => addDays(weekStart, offset)).map((date) => {
+    const isMovable = movable.has(date);
+    const origin = isMovable ? originForDate(weekStart, date, state.mapping) : null;
+    const concreteOrigin: BundleOrigin | null = origin && calendarDayName(origin.originDate) === "Sunday" && !origin.lowerVariant
+      ? { ...origin, lowerVariant: lowerKeyForDate(db, origin.originDate) }
+      : origin;
+    const bundle = concreteOrigin ? bundleBlocks(concreteOrigin) : [];
+    const main = bundle.find((block) => block.category === "main") ?? bundle[0];
+    const anchored = dateBoundBlocks(date);
+    const pristine = isMovable ? bundleIsPristine(db, date, state.mapping, plan) : false;
+    const unavailableReason: WeekScheduleDay["unavailableReason"] = date <= today
+      ? "past_or_today"
+      : !isMovable
+        ? "fixed_day"
+        : !pristine
+          ? "bundle_started"
+          : null;
+    const fixedMain = anchored.find((item) => item.block.category === "main")?.block;
+    return {
+      date,
+      dayName: dayName(date),
+      focus: main?.name ?? fixedMain?.name ?? "Training",
+      movableBundle: concreteOrigin && main ? {
+        originDate: concreteOrigin.originDate,
+        originDayName: dayName(concreteOrigin.originDate),
+        adjusted: concreteOrigin.originDate !== date,
+        mainBlockKey: main.key,
+        name: main.name,
+        blocks: bundle.map((block) => ({ key: block.key, name: block.name, required: block.required })),
+      } : null,
+      anchoredBlocks: anchored.map((item) => ({ key: item.block.key, name: item.block.name, reason: anchoredReason(item.block.key) })),
+      canSwap: unavailableReason === null,
+      unavailableReason,
+    };
+  });
+  let undo: WeekScheduleResponse["undo"] = null;
+  if (state.previous) {
+    const dates = mappingChangedDates(weekStart, state.mapping, state.previous);
+    const past = dates.some((date) => date <= today);
+    const recorded = dates.some((date) => !bundleIsPristine(db, date, state.mapping, plan));
+    undo = {
+      dates,
+      canUndo: !past && !recorded,
+      unavailableReason: past ? "past_or_today" : recorded ? "bundle_started" : null,
+    };
+  }
+  return {
+    program: programSummary(plan, weekStart),
+    weekStart,
+    weekEnd: addDays(weekStart, 6),
+    today,
+    revision: state.revision,
+    days: daysForWeek,
+    undo,
+  };
+}
+
+export function getWeekSchedule(weekStart: string, suppliedDb?: TrainingDatabase, today = chicagoDate()): WeekScheduleResponse {
+  const db = readyDb(suppliedDb);
+  const plan = activePlan(db);
+  assertDate(today);
+  assertProgramWeek(plan, weekStart);
+  return weekSchedule(db, plan, weekStart, readMapping(db, plan, weekStart), today);
+}
+
+export function adjustWeek(
+  input: WeekAdjustmentInput,
+  suppliedDb?: TrainingDatabase,
+  today = chicagoDate(),
+): WeekAdjustmentResponse {
+  const db = readyDb(suppliedDb);
+  assertDate(today);
+  let changedDates: [string, string] | null = null;
+  db.$client.transaction(() => {
+    const plan = activePlan(db);
+    assertProgramWeek(plan, input.weekStart);
+    db.insert(weekAdjustments).values({
+      programId: plan.id,
+      weekStart: input.weekStart,
+      mappingJson: "{}",
+      revision: 0,
+      updatedAt: new Date().toISOString(),
+    }).onConflictDoNothing().run();
+    const state = readMapping(db, plan, input.weekStart);
+    if (state.revision !== input.expectedRevision) throw new StaleWeekError();
+
+    let next: WeekMapping;
+    let previous: WeekMapping | null;
+    if (input.action === "swap") {
+      assertDate(input.fromDate);
+      assertDate(input.toDate);
+      if (input.fromDate === input.toDate) throw new Error("Choose two different dates to swap.");
+      if (weekStartForDate(plan, input.fromDate) !== input.weekStart || weekStartForDate(plan, input.toDate) !== input.weekStart) {
+        throw new Error("Both dates must be in the selected program week.");
+      }
+      if (input.fromDate <= today || input.toDate <= today) throw new Error("Only future training can be swapped.");
+      const allowed = new Set(movableDates(input.weekStart));
+      if (!allowed.has(input.fromDate) || !allowed.has(input.toDate)) throw new Error("That day is fixed and cannot be swapped.");
+      if (!bundleIsPristine(db, input.fromDate, state.mapping, plan) || !bundleIsPristine(db, input.toDate, state.mapping, plan)) {
+        throw new Error("One of these days is no longer available. Choose again.");
+      }
+      const expanded = expandedMapping(input.weekStart, state.mapping);
+      for (const date of [input.fromDate, input.toDate]) {
+        const origin = expanded[date];
+        if (calendarDayName(origin.originDate) === "Sunday" && !origin.lowerVariant) {
+          expanded[date] = { ...origin, lowerVariant: lowerKeyForDate(db, origin.originDate) };
+        }
+      }
+      previous = compactMapping(input.weekStart, expanded);
+      [expanded[input.fromDate], expanded[input.toDate]] = [expanded[input.toDate], expanded[input.fromDate]];
+      next = compactMapping(input.weekStart, expanded);
+      changedDates = [input.fromDate, input.toDate];
+    } else {
+      if (!state.previous) throw new Error("There is no swap available to undo.");
+      changedDates = mappingChangedDates(input.weekStart, state.mapping, state.previous);
+      if (changedDates.some((date) => date <= today)) throw new Error("Undo is no longer available because a date has passed.");
+      if (changedDates.some((date) => !bundleIsPristine(db, date, state.mapping, plan))) {
+        throw new Error("Undo is no longer available because training started or was recorded.");
+      }
+      next = state.previous;
+      previous = null;
+    }
+
+    for (const date of changedDates) removeMovableBundle(db, date, state.mapping, plan);
+    const updated = db.update(weekAdjustments).set({
+      mappingJson: JSON.stringify(next),
+      previousMappingJson: previous ? JSON.stringify(previous) : null,
+      revision: state.revision + 1,
+      updatedAt: new Date().toISOString(),
+    }).where(and(
+      eq(weekAdjustments.programId, plan.id),
+      eq(weekAdjustments.weekStart, input.weekStart),
+      eq(weekAdjustments.revision, state.revision),
+    )).run();
+    if (updated.changes !== 1) throw new StaleWeekError();
+    for (const date of changedDates) reconcileDay(db, plan, date, next);
+  }).immediate();
+  if (!changedDates) throw new Error("Week adjustment failed.");
+  return { schedule: getWeekSchedule(input.weekStart, db, today), changedDates };
+}
+
 export function mutateBlock(blockId: string, input: BlockMutationInput, suppliedDb?: TrainingDatabase): TodayResponse {
   const db = readyDb(suppliedDb);
-  const found = db.select({ block: blocks, date: days.date }).from(blocks).innerJoin(days, eq(days.id, blocks.dayId)).where(eq(blocks.id, blockId)).get();
-  if (!found) throw new Error("Block not found.");
-  if (input.action === "replace" && !input.replacement?.activityType) throw new Error("A replacement activity type is required.");
-  const now = new Date().toISOString();
-  const status: BlockStatus = input.action === "start"
-    ? "in_progress"
-    : input.action === "complete"
-      ? "complete"
-      : input.action === "skip"
-        ? "skipped"
-        : input.action === "replace"
-          ? "replaced"
-          : "partial";
-  db.update(blocks)
-    .set({
-      status,
-      note: input.note ?? found.block.note,
-      replacement: input.action === "replace" ? JSON.stringify(input.replacement) : found.block.replacement,
-      startedAt: input.action === "start" ? found.block.startedAt ?? now : found.block.startedAt,
-      completedAt: terminalStatuses.has(status) ? now : null,
-    })
-    .where(eq(blocks.id, blockId))
-    .run();
-  return getToday(found.date, db);
+  const date = db.$client.transaction(() => {
+    const found = db.select({ block: blocks, date: days.date }).from(blocks).innerJoin(days, eq(days.id, blocks.dayId)).where(eq(blocks.id, blockId)).get();
+    if (!found) throw new Error("Block not found.");
+    if (input.action === "replace" && !input.replacement?.activityType) throw new Error("A replacement activity type is required.");
+    const now = new Date().toISOString();
+    const status: BlockStatus = input.action === "start"
+      ? "in_progress"
+      : input.action === "complete"
+        ? "complete"
+        : input.action === "skip"
+          ? "skipped"
+          : input.action === "replace"
+            ? "replaced"
+            : "partial";
+    const updated = db.update(blocks)
+      .set({
+        status,
+        note: input.note ?? found.block.note,
+        replacement: input.action === "replace" ? JSON.stringify(input.replacement) : found.block.replacement,
+        startedAt: input.action === "start" ? found.block.startedAt ?? now : found.block.startedAt,
+        completedAt: terminalStatuses.has(status) ? now : null,
+      })
+      .where(eq(blocks.id, blockId))
+      .run();
+    if (updated.changes !== 1) throw new Error("Block not found.");
+    return found.date;
+  }).immediate();
+  return getToday(date, db);
 }
 
 function planActivityForBlock(db: TrainingDatabase, blockId: string, activityKey: string) {
@@ -355,6 +599,7 @@ function planActivityForBlock(db: TrainingDatabase, blockId: string, activityKey
 
 export function writeSet(input: SetWriteInput, suppliedDb?: TrainingDatabase): SetWriteResponse {
   const db = readyDb(suppliedDb);
+  const saved = db.$client.transaction(() => {
   const existing = input.id ? db.select().from(sets).where(eq(sets.id, input.id)).get() : undefined;
   if (input.id && !existing) throw new Error("Set not found.");
   const blockId = input.blockId ?? existing?.blockId;
@@ -400,11 +645,14 @@ export function writeSet(input: SetWriteInput, suppliedDb?: TrainingDatabase): S
     row = db.select().from(sets).where(and(eq(sets.blockId, blockId), eq(sets.exerciseKey, exerciseKey), eq(sets.setNumber, setNumber))).get();
   }
   if (!row) throw new Error("Set could not be saved.");
-  return { set: setEntry(row), prescribedRestSeconds: prescription.restSeconds ?? null, block: getBlock(blockId, db).block };
+    return { row, prescribedRestSeconds: prescription.restSeconds ?? null, blockId };
+  }).immediate();
+  return { set: setEntry(saved.row), prescribedRestSeconds: saved.prescribedRestSeconds, block: getBlock(saved.blockId, db).block };
 }
 
 export function writeActivity(input: ActivityWriteInput, suppliedDb?: TrainingDatabase): ActivityWriteResponse {
   const db = readyDb(suppliedDb);
+  const saved = db.$client.transaction(() => {
   if (!planActivityForBlock(db, input.blockId, input.activityKey)) throw new Error("Activity is not prescribed in this block.");
   const completedAt = input.completed === true || input.status === "complete" ? new Date().toISOString() : input.completed === false ? null : undefined;
   const values = {
@@ -426,7 +674,9 @@ export function writeActivity(input: ActivityWriteInput, suppliedDb?: TrainingDa
     row = db.select().from(activities).where(and(eq(activities.blockId, input.blockId), eq(activities.activityKey, input.activityKey))).get();
   }
   if (!row) throw new Error("Activity could not be saved.");
-  return { activity: activityEntry(row), block: getBlock(input.blockId, db).block };
+    return row;
+  }).immediate();
+  return { activity: activityEntry(saved), block: getBlock(input.blockId, db).block };
 }
 
 function historyDay(db: TrainingDatabase, date: string): HistoryDay {
@@ -523,6 +773,7 @@ export function getProgram(suppliedDb?: TrainingDatabase): { program: BlockOnePl
 
 export function getExport(suppliedDb?: TrainingDatabase) {
   const db = readyDb(suppliedDb);
+  const plan = activePlan(db);
   return {
     exportedAt: new Date().toISOString(),
     programs: db.select().from(programs).all().map((row) => ({ ...row, plan: parseJson(row.planJson, {}), planJson: undefined })),
@@ -530,10 +781,18 @@ export function getExport(suppliedDb?: TrainingDatabase) {
       ...day,
       blocks: db.select().from(blocks).where(eq(blocks.dayId, day.id)).all().map((block) => ({
         ...block,
+        schedule: hydrateBlock(db, plan, day.date, block).schedule,
         replacement: parseJson(block.replacement, null),
         sets: db.select().from(sets).where(eq(sets.blockId, block.id)).orderBy(asc(sets.id)).all().map(setEntry),
         activities: db.select().from(activities).where(eq(activities.blockId, block.id)).orderBy(asc(activities.id)).all().map(activityEntry),
       })),
+    })),
+    weekAdjustments: db.select().from(weekAdjustments).orderBy(asc(weekAdjustments.weekStart)).all().map((row) => ({
+      ...row,
+      mapping: parseWeekMapping(parseJson(row.mappingJson, null), row.weekStart),
+      previousMapping: row.previousMappingJson ? parseWeekMapping(parseJson(row.previousMappingJson, null), row.weekStart) : null,
+      mappingJson: undefined,
+      previousMappingJson: undefined,
     })),
   };
 }

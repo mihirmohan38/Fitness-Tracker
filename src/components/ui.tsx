@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import { useEffect, useId, useRef, type ReactNode, type RefObject } from "react";
 import type { BlockStatus } from "@/lib/contracts";
 import { statusLabel } from "@/lib/client/format";
 
@@ -18,4 +18,34 @@ export function PageShell({ children, title, subtitle, focus, wide = false, acti
 export function Loading({ label = "Loading your training…" }: { label?: string }) { return <div className="loading" role="status"><span className="loading-dot" aria-hidden="true" />{label}</div>; }
 export function ErrorNotice({ message, retry }: { message: string; retry?: () => void }) { return <div className="notice error" role="alert"><p>{message}</p>{retry && <button className="text-button" onClick={retry}>Try again</button>}</div>; }
 export function Status({ status }: { status: BlockStatus }) { return <span className={`status ${status.replaceAll("_", "-")}`}>{status === "complete" && <span aria-hidden="true">✓</span>}{statusLabel(status)}</span>; }
-export function Modal({ title, children, onClose }: { title: string; children: ReactNode; onClose: () => void }) { const ref = useRef<HTMLDialogElement>(null); const titleId = useId(); useEffect(() => { const dialog = ref.current; dialog?.showModal(); return () => dialog?.close(); }, []); return <dialog ref={ref} aria-label={title} onCancel={onClose} onClick={(event) => { if (event.target === event.currentTarget) { const r = event.currentTarget.getBoundingClientRect(); if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) onClose(); } }}><div className="dialog-heading"><h2 id={titleId}>{title}</h2><button className="text-button" onClick={onClose} aria-label="Close"><Icon name="close" /></button></div>{children}</dialog>; }
+export function Modal({ title, children, onClose, className, busy = false, initialFocus, containScroll = false }: { title: string; children: ReactNode; onClose: () => void; className?: string; busy?: boolean; initialFocus?: RefObject<HTMLElement | null>; containScroll?: boolean }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  useEffect(() => {
+    const dialog = ref.current;
+    const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const overflow = document.body.style.overflow;
+    if (containScroll) document.body.style.overflow = "hidden";
+    dialog?.showModal();
+    initialFocus?.current?.focus({ preventScroll: true });
+    return () => {
+      dialog?.close();
+      if (containScroll) document.body.style.overflow = overflow;
+      trigger?.focus({ preventScroll: true });
+    };
+  }, [containScroll, initialFocus]);
+  return <dialog ref={ref} className={className} aria-label={title} onKeyDown={(event) => {
+    if (event.key !== "Tab") return;
+    const focusable = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'));
+    if (!focusable.length) return;
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+  }} onCancel={(event) => { event.preventDefault(); if (!busy) onClose(); }} onClick={(event) => {
+    if (!busy && event.target === event.currentTarget) {
+      const r = event.currentTarget.getBoundingClientRect();
+      if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) onClose();
+    }
+  }}><div className="dialog-heading"><h2 id={titleId}>{title}</h2><button className="text-button" onClick={onClose} disabled={busy} aria-label="Close"><Icon name="close" /></button></div>{children}</dialog>;
+}

@@ -9,6 +9,7 @@ import { NextRequest } from "next/server";
 test("API reads Today, starts a block, saves a set, and records rest explicitly", async () => {
   const directory = mkdtempSync(join(tmpdir(), "training-log-api-"));
   process.env.TRAINING_LOG_DB_PATH = join(directory, "test.db");
+  process.env.TRAINING_LOG_TEST_TODAY = "2026-09-07";
   const { GET: getToday } = await import("@/app/api/today/route");
   const response = await getToday(new NextRequest("http://localhost/api/today?date=2026-09-07"));
   assert.equal(response.status, 200);
@@ -20,6 +21,12 @@ test("API reads Today, starts a block, saves a set, and records rest explicitly"
   assert.equal(benchPrescription.baseline.basis, "plan_reference");
   assert.equal(benchPrescription.baseline.suggested.loadValue, 140);
   assert.equal(body.mainBlock.actual.sets.length, 0);
+  assert.equal(body.weekSchedule.weekStart, "2026-09-06");
+  assert.equal(body.weekSchedule.weekEnd, "2026-09-12");
+  assert.equal(body.weekSchedule.program.id, body.program.id);
+  assert.equal(body.weekSchedule.program.version, body.program.version);
+  assert.equal(body.weekSchedule.revision, 0);
+  assert.equal(body.weekSchedule.days.length, 7);
   assert.ok(Array.isArray(body.laterBlocks));
   assert.ok(Array.isArray(body.optionalBlocks));
   assert.ok(Array.isArray(body.completedBlocks));
@@ -87,4 +94,28 @@ test("API reads Today, starts a block, saves a set, and records rest explicitly"
     headers: { "Content-Type": "application/json" },
   }));
   assert.equal(bodyweight.status, 200);
+
+  const { GET: getWeek, POST: postWeek } = await import("@/app/api/week-adjustments/route");
+  const weekResponse = await getWeek(new NextRequest("http://localhost/api/week-adjustments?weekStart=2026-09-06"));
+  assert.equal(weekResponse.status, 200);
+  const week = await weekResponse.json();
+  assert.equal(week.today, "2026-09-07");
+  assert.equal(week.revision, 0);
+
+  const swapResponse = await postWeek(new NextRequest("http://localhost/api/week-adjustments", {
+    method: "POST",
+    body: JSON.stringify({ action: "swap", weekStart: "2026-09-06", fromDate: "2026-09-09", toDate: "2026-09-10", expectedRevision: 0 }),
+    headers: { "Content-Type": "application/json" },
+  }));
+  assert.equal(swapResponse.status, 200);
+  const swap = await swapResponse.json();
+  assert.equal(swap.schedule.revision, 1);
+
+  const staleResponse = await postWeek(new NextRequest("http://localhost/api/week-adjustments", {
+    method: "POST",
+    body: JSON.stringify({ action: "swap", weekStart: "2026-09-06", fromDate: "2026-09-09", toDate: "2026-09-11", expectedRevision: 0 }),
+    headers: { "Content-Type": "application/json" },
+  }));
+  assert.equal(staleResponse.status, 409);
+  assert.equal((await staleResponse.json()).error.code, "STALE_WEEK");
 });

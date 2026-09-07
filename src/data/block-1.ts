@@ -25,6 +25,16 @@ export interface BlockOnePlan {
   lowerAlternation: { first: string; nextAfterCompletedSession: string[] };
 }
 
+export const blockOneMovementPolicy = {
+  sunday: ["lower_a", "lower_b"],
+  monday: ["upper_a", "handstand_five"],
+  wednesday: ["recovery", "walk"],
+  thursday: ["upper_b", "handstand_five"],
+  friday: ["easy_run", "optional_muscle_up", "optional_handstand"],
+} as const;
+
+export type MovableDayName = keyof typeof blockOneMovementPolicy;
+
 const exercise = (
   key: string,
   name: string,

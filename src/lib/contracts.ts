@@ -145,6 +145,12 @@ export interface TrainingBlock {
   prescription: { activities: PrescriptionActivity[] };
   actual: { sets: SetEntry[]; activities: ActivityEntry[] };
   previousPerformance: PreviousPerformance | null;
+  schedule: {
+    role: "movable_bundle" | "date_bound" | "fixed_event";
+    plannedDate: string;
+    scheduledDate: string;
+    adjusted: boolean;
+  };
 }
 
 export interface ProgramSummary {
@@ -167,6 +173,7 @@ export interface TodayResponse {
   laterBlocks: TrainingBlock[];
   optionalBlocks: TrainingBlock[];
   completedBlocks: TrainingBlock[];
+  weekSchedule: WeekScheduleResponse;
 }
 
 export interface BlockMutationInput {
@@ -253,6 +260,50 @@ export interface WeeklyReportResponse {
     severity: number | null;
     note: string | null;
   }>;
+}
+
+export interface WeekScheduleDay {
+  date: string;
+  dayName: string;
+  focus: string;
+  movableBundle: null | {
+    originDate: string;
+    originDayName: string;
+    adjusted: boolean;
+    mainBlockKey: string;
+    name: string;
+    blocks: Array<{ key: string; name: string; required: boolean }>;
+  };
+  anchoredBlocks: Array<{
+    key: string;
+    name: string;
+    reason: "daily" | "fixed_event" | "linked_check_in";
+  }>;
+  canSwap: boolean;
+  unavailableReason: null | "past_or_today" | "fixed_day" | "bundle_started";
+}
+
+export interface WeekScheduleResponse {
+  program: ProgramSummary;
+  weekStart: string;
+  weekEnd: string;
+  today: string;
+  revision: number;
+  days: WeekScheduleDay[];
+  undo: null | {
+    dates: [string, string];
+    canUndo: boolean;
+    unavailableReason: null | "past_or_today" | "bundle_started";
+  };
+}
+
+export type WeekAdjustmentInput =
+  | { action: "swap"; weekStart: string; fromDate: string; toDate: string; expectedRevision: number }
+  | { action: "undo"; weekStart: string; expectedRevision: number };
+
+export interface WeekAdjustmentResponse {
+  schedule: WeekScheduleResponse;
+  changedDates: [string, string];
 }
 
 export interface ApiError {
