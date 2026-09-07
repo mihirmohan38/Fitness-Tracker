@@ -11,6 +11,7 @@ import { ErrorNotice, Icon, Loading, Modal } from "@/components/ui";
 import { ExerciseEntry, LoadUnit } from "@/components/exercise-entry";
 import { ActivityForm } from "@/components/activity-form";
 import { movedFrom } from "@/lib/client/week-adjustment";
+import styles from "@/components/training-instrument.module.css";
 
 type BlockResponse = { block: TrainingBlock; date: string; program: ProgramSummary };
 type Focus = { key: string; setNumber: number };
@@ -144,7 +145,7 @@ function WorkoutEditor({ initial }: { initial: BlockResponse }) {
   const restSeconds = rest ? restElapsed(rest, now) : 0;
   const overtime = rest ? restSeconds >= rest.targetSeconds : false;
 
-  return <main className={`workout-focus${rest ? " is-resting" : ""}`}>
+  return <main className={`${styles.workoutFocus} workout-focus${rest ? " is-resting" : ""}`}>
     <header className="focus-header"><Link className="back-link" href={`/?date=${initial.date}`} aria-label="Back to Today"><Icon name="back" /></Link><h1>{block.name}</h1><span className="data workout-elapsed" aria-label="Workout elapsed time">{clock(block.startedAt ? ((block.completedAt ? Date.parse(block.completedAt) : now) - Date.parse(block.startedAt)) / 1000 : 0)}</span></header>
     <div className="workout-navigation"><div className="exercise-progress" aria-label={`${completed} of ${activities.length} activities complete`}>{activities.map((activity) => <span key={activity.key} className={exerciseDone(block, activity) ? "done" : activity.key === (rest?.exerciseKey ?? focus.key) ? "current" : ""} />)}</div><button className="text-button" onClick={() => { setDrawer(true); setEditing(null); setError(""); }}>Workout details</button></div>
     {finished ? <section className="workout-terminal"><h2>{block.name} is recorded</h2><Link className="button primary full" href={`/history/${initial.date}`}>View recorded details</Link></section> : rest ? <aside className="rest-stage" aria-label="Rest timer">

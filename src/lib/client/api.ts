@@ -57,39 +57,27 @@ export async function request<T>(url: string, body?: unknown, signal?: AbortSign
 }
 
 export interface LatestRequestTicket {
-  signal: AbortSignal;
   isCurrent: () => boolean;
   cancel: () => void;
 }
 
 export function createLatestRequestCoordinator() {
   let generation = 0;
-  let activeController: AbortController | null = null;
 
   return {
     begin(): LatestRequestTicket {
-      activeController?.abort();
-      const controller = new AbortController();
       const requestGeneration = ++generation;
-      activeController = controller;
 
       return {
-        signal: controller.signal,
-        isCurrent: () => generation === requestGeneration && !controller.signal.aborted,
+        isCurrent: () => generation === requestGeneration,
         cancel: () => {
-          controller.abort();
           if (generation === requestGeneration) {
             generation += 1;
-            activeController = null;
           }
         },
       };
     },
   };
-}
-
-function isAbortError(reason: unknown) {
-  return reason instanceof Error && reason.name === "AbortError";
 }
 
 export async function settleLatestRequest<T>(
@@ -102,7 +90,7 @@ export async function settleLatestRequest<T>(
     const result = await pending;
     if (ticket.isCurrent()) onData(result);
   } catch (reason) {
-    if (!ticket.isCurrent() || isAbortError(reason)) return;
+    if (!ticket.isCurrent() || (reason instanceof Error && reason.name === "AbortError")) return;
     onError(reason instanceof Error ? reason.message : "Could not complete this request. Try again.");
   }
 }
@@ -119,7 +107,7 @@ export function useResource<T>(url: string) {
   useEffect(() => {
     const ticket = coordinator.current.begin();
     void settleLatestRequest(
-      request<T>(url, undefined, ticket.signal),
+      request<T>(url),
       ticket,
       (result) => { setData(result); setError(""); },
       setError,

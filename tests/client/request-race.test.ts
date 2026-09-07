@@ -23,7 +23,7 @@ test("only the newest request can publish data when an older request settles lat
   const newer = deferred<string>();
   const newerTicket = coordinator.begin();
   const newerSettlement = settleLatestRequest(newer.promise, newerTicket, (value) => events.push(`data:${value}`), (message) => events.push(`error:${message}`));
-  assert.equal(olderTicket.signal.aborted, true);
+  assert.equal(olderTicket.isCurrent(), false);
 
   newer.resolve("newer");
   await newerSettlement;
@@ -65,6 +65,20 @@ test("cancel invalidates a request even if its promise later fulfills", async ()
   pending.resolve("too late");
   await settlement;
 
-  assert.equal(ticket.signal.aborted, true);
+  assert.equal(ticket.isCurrent(), false);
+  assert.deepEqual(events, []);
+});
+
+test("cancellation consumes a stale rejection with a non-Error reason", async () => {
+  const coordinator = createLatestRequestCoordinator();
+  const pending = deferred<string>();
+  const ticket = coordinator.begin();
+  const events: string[] = [];
+  const settlement = settleLatestRequest(pending.promise, ticket, (value) => events.push(value), (message) => events.push(message));
+
+  ticket.cancel();
+  pending.reject({ cause: "request cancelled" });
+  await settlement;
+
   assert.deepEqual(events, []);
 });

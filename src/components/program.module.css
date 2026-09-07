@@ -1,0 +1,55 @@
+.intro {
+  display: grid;
+  gap: 12px;
+  max-width: 65ch;
+  margin-bottom: 32px;
+  padding-bottom: 24px;
+  border-bottom: 1px solid var(--line-strong);
+}
+
+.intro p:not(.version) { line-height: 1.6; }
+.version { font-family: var(--font-data); font-size: .75rem; font-variant-numeric: tabular-nums; letter-spacing: .05em; text-transform: uppercase; }
+
+.day { border-top: 1px solid var(--line); }
+.day:last-child { border-bottom: 1px solid var(--line); }
+
+.day > summary {
+  display: grid;
+  grid-template-columns: minmax(7.5rem, .7fr) minmax(0, 1.5fr) 18px;
+  align-items: center;
+  gap: 16px;
+  min-height: 72px;
+  padding: 14px 0;
+  list-style: none;
+}
+.day > summary::-webkit-details-marker { display: none; }
+.day > summary::after { content: "+"; color: var(--ink-muted); font-size: 1.35rem; font-weight: 300; text-align: right; }
+.day[open] > summary { border-bottom: 1px solid var(--line); }
+.day[open] > summary::after { content: "−"; color: var(--ink); }
+.day > summary strong { font-size: 1rem; }
+.day > summary span { color: var(--ink-muted); font-size: .875rem; line-height: 1.35; }
+
+.dayContents { padding: 20px 0 4px; }
+
+.block {
+  margin: 0 0 24px;
+  padding: 0 0 22px 18px;
+  border-bottom: 1px solid var(--line);
+  border-left: 2px solid var(--line);
+}
+.block:last-child { border-bottom: 0; }
+.block h3 { font-size: 1.125rem; }
+.block > p + p { margin-top: 8px; }
+
+.prescriptions { margin: 16px 0 0; padding: 0; list-style: none; }
+.prescriptions > li { padding: 12px 0; border-top: 1px solid var(--line); font-size: .9375rem; }
+.prescriptions > li:last-child { border-bottom: 1px solid var(--line); }
+.prescriptions strong { display: block; margin-bottom: 2px; font-weight: 650; }
+.prescriptions p { margin-top: 5px; }
+
+.notice { margin: 0 0 22px; padding: 12px 0 12px 14px; border-left: 2px solid var(--line-strong); color: var(--ink-muted); font-size: .875rem; line-height: 1.5; }
+
+@media (max-width: 480px) {
+  .day > summary { grid-template-columns: minmax(6.2rem, .72fr) minmax(0, 1.28fr) 16px; gap: 10px; }
+  .block { padding-left: 14px; }
+}

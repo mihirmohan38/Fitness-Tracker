@@ -1,0 +1,244 @@
+/*
+ * Focused workout surfaces intentionally own their palette. The rest of the
+ * application can migrate independently without affecting in-progress work.
+ */
+.workoutFocus,
+.timerScreen {
+  --paper: #0b0b0b;
+  --surface: #111111;
+  --ink: #f3f0e9;
+  --muted: #a6a4a0;
+  --line: #4c4b48;
+  --quiet: #171717;
+  --action: #f3f0e9;
+  --action-dark: #0b0b0b;
+  --complete: #f3f0e9;
+  --timing: #f3f0e9;
+  --danger: #f3f0e9;
+  min-height: 100dvh;
+  background: var(--paper);
+  color: var(--ink);
+  color-scheme: dark;
+  font-family: "Avenir Next", "Helvetica Neue", Arial, sans-serif;
+}
+
+.workoutFocus {
+  max-width: 680px;
+  padding: 0 24px calc(20px + env(safe-area-inset-bottom));
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.timerScreen {
+  max-width: 720px;
+  padding: 0 24px calc(24px + env(safe-area-inset-bottom));
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.workoutFocus :global(.focus-header),
+.timerScreen :global(.workout-header) {
+  min-height: 76px;
+  margin: 0;
+  padding: 14px 0;
+  position: relative;
+  background: transparent;
+  border-color: var(--line);
+}
+
+.workoutFocus :global(.focus-header h1),
+.timerScreen :global(.workout-header h1) {
+  font-size: 1rem;
+  letter-spacing: .17em;
+  text-transform: uppercase;
+  font-weight: 600;
+}
+
+.workoutFocus :global(.back-link),
+.timerScreen :global(.back-link) {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+}
+
+.workoutFocus :global(.back-link:hover),
+.timerScreen :global(.back-link:hover) { background: #171717; }
+
+.workoutFocus :global(.workout-elapsed),
+.timerScreen :global(.workout-header .data) {
+  color: var(--ink);
+  font-size: 1.25rem;
+  letter-spacing: .02em;
+}
+
+.workoutFocus :global(.workout-navigation) { min-height: 62px; border-bottom: 1px solid var(--line); }
+.workoutFocus :global(.exercise-progress),
+.timerScreen :global(.hold-progress) { gap: 10px; max-width: none; }
+.workoutFocus :global(.exercise-progress span),
+.timerScreen :global(.hold-progress span) { height: 2px; border-radius: 0; background: var(--line); }
+.workoutFocus :global(.exercise-progress .done),
+.timerScreen :global(.hold-progress .done),
+.workoutFocus :global(.exercise-progress .current),
+.timerScreen :global(.hold-progress .current) { background: var(--ink); }
+.timerScreen :global(.hold-progress .skipped) { background: var(--muted); }
+
+.workoutFocus :global(.text-button),
+.timerScreen :global(.text-button) {
+  color: var(--ink);
+  border-radius: 0;
+  font-size: .75rem;
+  letter-spacing: .13em;
+  text-transform: uppercase;
+  font-weight: 600;
+}
+
+.activeSet { display: flex; flex: 1; flex-direction: column; gap: 22px; padding-top: 28px; }
+.activeSet :global(.active-set-heading) { border-bottom: 1px solid var(--ink); padding-bottom: 20px; }
+.activeSet :global(.active-set-heading h2),
+.workoutFocus :global(.focused-activity > h2),
+.workoutFocus :global(.rest-next h2),
+.timerScreen :global(.hold-name) {
+  font-family: Iowan Old Style, Baskerville, Georgia, "Times New Roman", serif;
+  font-weight: 400;
+  letter-spacing: -.055em;
+  color: var(--ink);
+}
+.activeSet :global(.active-set-heading h2) { font-size: clamp(2.5rem, 9vw, 3.5rem); line-height: .95; max-width: 10ch; }
+.activeSet :global(.set-position) { margin-top: 18px; font-size: .8rem; letter-spacing: .16em; text-transform: uppercase; font-weight: 600; }
+.activeSet :global(.set-prescription) { margin-top: 9px; font-size: .9rem; line-height: 1.55; color: var(--muted); }
+.activeSet :global(.suggestion-cue) { border-left: 0; border-bottom: 1px solid var(--line); padding: 0 0 14px; color: var(--muted); }
+.activeSet :global(.suggestion-cue p:first-child) { color: var(--ink); font-size: .75rem; letter-spacing: .13em; text-transform: uppercase; }
+
+.activeSet :global(.active-values) { gap: 0; border-top: 1px solid var(--line); }
+.activeSet :global(.stepper) { padding: 17px 0; border-bottom: 1px solid var(--line); }
+.activeSet :global(.stepper-label) { min-height: 29px; margin-bottom: 10px; }
+.activeSet :global(.stepper-label label),
+.activeSet :global(.band-control > span) { color: var(--ink); font-size: .78rem; letter-spacing: .14em; text-transform: uppercase; font-weight: 600; }
+.activeSet :global(.stepper-controls) { min-height: 72px; grid-template-columns: 64px minmax(0, 1fr) 64px; border: 0; border-radius: 0; background: transparent; overflow: visible; }
+.activeSet :global(.stepper-controls button) { min-width: 60px; min-height: 60px; border: 1px solid var(--line-strong, #e9e5dc); border-radius: 50%; background: transparent; color: var(--ink); font-size: 2.1rem; font-weight: 300; }
+.activeSet :global(.stepper-controls button:hover) { background: #171717; }
+.activeSet :global(.stepper-controls input) { min-height: 64px; background: transparent; color: var(--ink); border: 0; font-family: "SFMono-Regular", Menlo, monospace; font-variant-numeric: tabular-nums; font-size: clamp(2.45rem, 11vw, 3.5rem); font-weight: 500; letter-spacing: -.08em; }
+.activeSet :global(.stepper-controls input::placeholder) { color: var(--muted); }
+.activeSet :global(.stepper-hint) { color: var(--muted); }
+.activeSet :global(.load-unit) { padding: 0; gap: 0; border: 0; border-radius: 0; background: transparent; }
+.activeSet :global(.load-unit button) { min-width: 44px; min-height: 44px; border: 0; border-radius: 0; color: var(--muted); background: transparent; font-size: .75rem; letter-spacing: .1em; text-transform: uppercase; }
+.activeSet :global(.load-unit button[aria-pressed="true"]) { color: var(--ink); background: transparent; box-shadow: inset 0 -1px 0 var(--ink); }
+.activeSet :global(.band-control input),
+.activityForm :global(input),
+.activityForm :global(select),
+.activityForm :global(textarea) { border-color: var(--line); border-radius: 0; background: var(--surface); color: var(--ink); }
+.activeSet :global(.load-mode-cue) { padding: 14px 0; color: var(--muted); font-size: .9rem; }
+.activeSet :global(.set-comment) { border-top: 1px solid var(--line); padding-top: 8px; }
+
+.workoutFocus :global(.state-primary) { padding-top: 20px; }
+.workoutFocus :global(.state-primary .button),
+.timerScreen :global(.button.primary),
+.activityForm :global(.button.primary),
+.workoutFocus :global(.warmup .button.primary) { min-height: 60px; border: 1px solid var(--ink); border-radius: 0; background: var(--ink); color: var(--paper); font-size: .88rem; letter-spacing: .16em; text-transform: uppercase; font-weight: 700; }
+.workoutFocus :global(.button.secondary),
+.timerScreen :global(.button.secondary) { min-height: 52px; border-color: var(--ink); border-radius: 0; background: transparent; color: var(--ink); font-size: .78rem; letter-spacing: .14em; text-transform: uppercase; }
+
+.workoutFocus :global(.rest-stage) { padding-top: 26px; }
+.workoutFocus :global(.rest-completed) { text-align: left; color: var(--ink); font-size: .76rem; letter-spacing: .13em; text-transform: uppercase; }
+.workoutFocus :global(.rest-dominant) { min-height: 44dvh; align-items: flex-start; padding: 22px 0; }
+.workoutFocus :global(.rest-phase) { font-family: Iowan Old Style, Baskerville, Georgia, "Times New Roman", serif; color: var(--ink); font-size: clamp(3.25rem, 14vw, 5.2rem); font-weight: 400; letter-spacing: -.06em; line-height: 1; }
+.workoutFocus :global(.rest-clock) { color: var(--ink); font-family: "SFMono-Regular", Menlo, monospace; font-size: clamp(5.9rem, 27vw, 8.2rem); letter-spacing: -.12em; line-height: 1; }
+.workoutFocus :global(.rest-adjustments) { width: 100%; margin-top: 28px; }
+.workoutFocus :global(.rest-adjustments .button) { flex: 1; min-width: 0; background: transparent; color: var(--ink); border-color: var(--ink); }
+.workoutFocus :global(.rest-next) { padding-top: 20px; border-color: var(--line); }
+.workoutFocus :global(.rest-next > span) { color: var(--muted); font-size: .75rem; letter-spacing: .15em; text-transform: uppercase; }
+.workoutFocus :global(.rest-next h2) { font-size: clamp(2rem, 8vw, 3.3rem); line-height: 1; }
+.workoutFocus :global(.rest-next p) { color: var(--muted); }
+
+.workoutFocus :global(.focused-activity) { padding-top: 30px; }
+.workoutFocus :global(.focused-activity > h2) { font-size: clamp(2.5rem, 11vw, 4rem); line-height: .98; }
+.activityForm { display: grid; gap: 18px; padding-top: 20px; }
+.activityForm :global(.form-grid) { gap: 12px; }
+.activityForm :global(label > span) { color: var(--muted); font-size: .78rem; letter-spacing: .08em; }
+.activityForm :global(.interval-row) { border-color: var(--line); min-height: 56px; }
+.activityForm :global(.notice) { background: transparent; border-color: var(--ink); color: var(--ink); border-radius: 0; }
+.activityForm :global(.notes) { border-top: 1px solid var(--line); padding-top: 14px; color: var(--muted); }
+.activityForm :global(.check-row) { color: var(--ink); }
+.workoutFocus :global(.warmup) { color: var(--ink); }
+.workoutFocus :global(.warmup .time) { font-family: "SFMono-Regular", Menlo, monospace; font-variant-numeric: tabular-nums; color: var(--ink); }
+
+.timerScreen :global(.workout-title p),
+.timerScreen :global(.timer-context),
+.timerScreen :global(.hold-next),
+.timerScreen :global(.muted) { color: var(--muted); }
+.timerScreen :global(.timer-context) { padding: 7px 0 11px; border-bottom: 1px solid var(--line); font-size: .75rem; letter-spacing: .08em; text-transform: uppercase; }
+.timerScreen :global(.hold-stage) { min-height: 0; padding: 32px 0; align-items: flex-start; text-align: left; }
+.timerScreen :global(.phase-label) { color: var(--muted); font-size: .78rem; letter-spacing: .16em; text-transform: uppercase; }
+.timerScreen :global(.hold-name) { margin-top: 16px; font-size: clamp(2.8rem, 13vw, 5rem); line-height: .93; max-width: 9ch; }
+.timerScreen :global(.hold-side) { min-height: 0; margin-top: 16px; padding: 0; color: var(--ink); background: transparent; border-radius: 0; font-size: .78rem; letter-spacing: .14em; text-transform: uppercase; }
+.timerScreen :global(.hold-clock) { width: 100%; margin: 34px 0 18px; color: var(--ink); font-family: "SFMono-Regular", Menlo, monospace; font-size: clamp(5.5rem, 26vw, 8rem); letter-spacing: -.12em; line-height: 1; text-align: center; }
+.timerScreen :global(.hold-next) { width: 100%; padding-top: 16px; border-top: 1px solid var(--line); }
+.timerScreen :global(.timer-controls) { gap: 10px; }
+.timerScreen :global(.timer-bottom) { border-bottom: 1px solid var(--line); padding: 8px 0 16px; }
+.timerScreen :global(.notes) { margin-top: 18px; color: var(--muted); }
+.timerScreen :global(.notes textarea) { margin-top: 10px; border-color: var(--line); border-radius: 0; background: var(--surface); color: var(--ink); }
+
+.workoutFocus :global(.button:focus-visible),
+.timerScreen :global(.button:focus-visible),
+.workoutFocus :global(.text-button:focus-visible),
+.timerScreen :global(.text-button:focus-visible),
+.workoutFocus :global(input:focus-visible),
+.timerScreen :global(textarea:focus-visible) { outline-color: var(--ink); outline-offset: 3px; }
+
+@media (max-width: 480px) {
+  .workoutFocus, .timerScreen { padding-left: 18px; padding-right: 18px; }
+  .activeSet { gap: 17px; padding-top: 22px; }
+  .activeSet :global(.stepper-controls) { grid-template-columns: 56px minmax(0, 1fr) 56px; }
+  .activeSet :global(.stepper-controls button) { min-width: 54px; min-height: 54px; }
+  .timerScreen :global(.timer-controls) { grid-template-columns: 1fr 1.3fr 1fr; }
+}
+
+/*
+ * A focused set is designed to operate inside a phone viewport. On the
+ * common short phone height we reduce only secondary breathing room; values,
+ * tap targets, and the completion action retain their required size.
+ */
+@media (max-width: 480px) and (max-height: 850px) {
+  .workoutFocus :global(.focus-header) { min-height: 62px; padding: 8px 0; }
+  .workoutFocus :global(.workout-navigation) { min-height: 48px; }
+  .workoutFocus :global(.workout-navigation .text-button) { min-height: 44px; }
+  .activeSet { gap: 8px; padding-top: 12px; }
+  .activeSet :global(.active-set-heading) { padding-bottom: 10px; }
+  .activeSet :global(.active-set-heading h2) { font-size: clamp(2.25rem, 10vw, 2.75rem); line-height: .94; }
+  .activeSet :global(.set-position) { margin-top: 9px; }
+  .activeSet :global(.set-prescription) { margin-top: 4px; font-size: .82rem; }
+  .activeSet :global(.suggestion-cue) { padding-bottom: 8px; }
+  .activeSet :global(.suggestion-cue p + p),
+  .activeSet :global(.stepper-hint) { display: none; }
+  .activeSet :global(.stepper) { padding: 7px 0; }
+  .activeSet :global(.stepper-label) { min-height: 24px; margin-bottom: 2px; }
+  .activeSet :global(.stepper-controls) { min-height: 56px; }
+  .activeSet :global(.stepper-controls button) { min-width: 52px; min-height: 52px; }
+  .activeSet :global(.stepper-controls input) { min-height: 54px; font-size: 2.3rem; }
+  .activeSet :global(.load-mode-cue) { display: none; }
+  .activeSet :global(.set-comment) { padding-top: 0; }
+  .activeSet :global(.set-comment .text-button) { min-height: 44px; }
+  .workoutFocus :global(.state-primary) { padding-top: 6px; }
+  .workoutFocus :global(.state-primary .button) { min-height: 56px; }
+}
+
+@media (max-width: 359px) {
+  .workoutFocus, .timerScreen { padding-left: 16px; padding-right: 16px; }
+  .activeSet :global(.active-set-heading h2) { font-size: 2.35rem; }
+  .timerScreen :global(.timer-controls) { grid-template-columns: 1fr 1fr; }
+  .timerScreen :global(.timer-controls .primary) { grid-column: 1 / -1; grid-row: 1; }
+}
+
+/* Desktop retains the same three instruments, but places them side by side so
+ * the focused action remains available without turning the page into a scroll.
+ */
+@media (min-width: 900px) {
+  .activeSet :global(.active-set-heading h2) { max-width: none; }
+  .activeSet :global(.active-values) { grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 20px; }
+  .activeSet :global(.stepper-controls) { grid-template-columns: 56px minmax(0, 1fr) 56px; }
+  .activeSet :global(.stepper-controls button) { min-width: 52px; min-height: 52px; }
+  .activeSet :global(.stepper-controls input) { min-height: 54px; font-size: 2.3rem; }
+}

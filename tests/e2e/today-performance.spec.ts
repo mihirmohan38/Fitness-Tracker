@@ -30,3 +30,36 @@ test("Today initializes the day and week from one API resource", async ({ page }
   expect(apiRequests.filter((request) => request.path === "/api/program")).toHaveLength(0);
   expect(apiRequests.filter((request) => request.path === "/api/week-adjustments")).toHaveLength(0);
 });
+
+test("Today rail keeps narrow-phone actions below their own long titles and descriptions", async ({ page }) => {
+  await page.setViewportSize({ width: 440, height: 956 });
+  await freezeClock(page);
+  await page.goto("/?date=2026-09-08");
+
+  await expect(page.getByRole("heading", { name: "Muscle-up microdose", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Knee check-ins", exact: true })).toBeVisible();
+
+  const measurements = await page.locator('section[aria-label="Today\'s training blocks"] article').evaluateAll((cards) => cards.map((card) => {
+    const title = card.querySelector("h2");
+    const description = card.querySelector('button[aria-label^="Preview"] p');
+    const action = card.querySelector('button[aria-label^="Start "], button[aria-label^="Continue "]');
+    const rect = (element: Element | null) => element?.getBoundingClientRect();
+    const titleBox = rect(title);
+    const descriptionBox = rect(description);
+    const actionBox = rect(action);
+    return {
+      name: title?.textContent?.trim(),
+      hasAction: Boolean(actionBox),
+      titleBottom: titleBox?.bottom,
+      descriptionBottom: descriptionBox?.bottom,
+      actionTop: actionBox?.top,
+    };
+  }));
+
+  const actionable = measurements.filter((card) => card.hasAction);
+  expect(actionable.length).toBeGreaterThanOrEqual(4);
+  for (const card of actionable) {
+    expect(card.actionTop, `${card.name} action must begin below its title`).toBeGreaterThanOrEqual(card.titleBottom!);
+    expect(card.actionTop, `${card.name} action must begin below its description`).toBeGreaterThanOrEqual(card.descriptionBottom!);
+  }
+});

@@ -8,6 +8,7 @@ import { request, useNow, useResource } from "@/lib/client/api";
 import { clock } from "@/lib/client/format";
 import { advanceTimer, newTimer, pauseTimer, previousTimer, restoreTimer, resumeTimer, skipTimer, snapshotTimer, type TimerState } from "@/lib/client/flex-timer";
 import { ErrorNotice, Icon, Loading, Modal } from "@/components/ui";
+import styles from "@/components/training-instrument.module.css";
 
 type Hold = { key: string; name: string; side: string | null };
 export function Flexibility({ id, startNew = false }: { id: string; startNew?: boolean }) { const { data, error, reload } = useResource<{ block: TrainingBlock; date: string }>(`/api/blocks/${encodeURIComponent(id)}`); if (error) return <main className="app-shell"><Link className="text-button" href="/">Back to Today</Link><ErrorNotice message={error} retry={reload} /></main>; if (!data) return <main className="app-shell"><Loading label="Opening flexibility…" /></main>; return <FlexibilityPlayer key={id} block={data.block} date={data.date} startNew={startNew} />; }
@@ -103,7 +104,7 @@ function FlexibilityPlayer({ block, date, startNew }: { block: TrainingBlock; da
   async function leavePaused() { if (busy) return; setBusy(true); try { await pauseAndPersist(); router.push(`/?date=${date}`); } catch { setBusy(false); } }
   async function finishEarly() { if (finishing.current) return; const stopped = pauseTimer(latest.current, Date.now()); latest.current = stopped; setTimer(stopped); finishing.current = true; setBusy(true); try { await persist(stopped, true); router.push(`/?date=${date}`); } catch { /* Error is shown beside retry. */ } }
   if (!holds?.length) return <main className="app-shell"><ErrorNotice message="The flexibility sequence is missing from this program." /></main>;
-  return <main className={`timer-screen${timer.phase === "prep" ? " prep" : ""}`}>
+  return <main className={`${styles.timerScreen} timer-screen${timer.phase === "prep" ? " prep" : ""}`}>
     <header className="workout-header"><button className="back-link" onClick={leavePaused} disabled={busy} aria-label="Pause and return to Today"><Icon name="back" /></button><div className="workout-title"><h1>Flexibility</h1><p>{timer.phase === "done" || savedFinished ? `${timer.completed.length} of 16 holds recorded` : `Hold ${timer.index + 1} of 16 · Round ${Math.floor(timer.index / 8) + 1} of 2`}</p></div><span className="data small">{clock((timer.elapsedMs + (timer.running ? now - timer.updatedAt : 0)) / 1000)}</span></header>
     <div className="hold-progress" aria-label={`${timer.completed.length} of 16 holds complete`}>{Array.from({ length: 16 }, (_, index) => <span key={index} className={timer.completed.includes(index) ? "done" : timer.skipped.includes(index) ? "skipped" : timer.index === index ? "current" : ""} />)}</div>
     <div className="timer-context"><span>{timer.completed.length} complete{timer.skipped.length ? ` · ${timer.skipped.length} skipped` : ""}</span><span>30 sec hold / 15 sec prep</span></div>

@@ -1,7 +1,9 @@
 # Design System — Training Log
 
-**Status:** Draft for approval  
+**Status:** Superseded as visual guidance
 **Source:** Product requirements in `docs/PRODUCT-DESIGN.md`
+
+The approved visual system now lives in [`DESIGN-SYSTEM-V2.md`](docs/DESIGN-SYSTEM-V2.md). This document remains as historical product-context reference; its light palette and blue-first component styling are no longer the implementation target.
 
 ## Product context
 
