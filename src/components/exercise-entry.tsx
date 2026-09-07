@@ -5,6 +5,7 @@ import type { PrescriptionActivity } from "@/lib/contracts";
 import type { SetDraft } from "@/lib/client/workout-state";
 import { duration, range } from "@/lib/client/format";
 import { ErrorNotice } from "@/components/ui";
+import styles from "@/components/training-instrument.module.css";
 
 export function ExerciseEntry({ activity, draft, setNumber, setCount, onChange, onComplete, busy, error, correction = false }: {
   activity: PrescriptionActivity; draft: SetDraft; setNumber: number; setCount: number;
@@ -17,7 +18,7 @@ export function ExerciseEntry({ activity, draft, setNumber, setCount, onChange, 
   const [commentOpen, setCommentOpen] = useState<boolean | null>(null);
   const commentId = useId();
   const showComment = commentOpen ?? !!draft.note;
-  return <form className="active-set" aria-label={`${activity.name} set ${setNumber}`} onSubmit={(event) => { event.preventDefault(); onComplete(); }}>
+  return <form className={`${styles.activeSet} active-set`} aria-label={`${activity.name} set ${setNumber}`} onSubmit={(event) => { event.preventDefault(); onComplete(); }}>
     <div className="active-set-heading">
       <h2>{activity.name}</h2>
       <p className="set-position">Set {setNumber} of {setCount}</p>
