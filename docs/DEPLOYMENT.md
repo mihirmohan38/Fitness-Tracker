@@ -13,15 +13,16 @@ Preview, and Development as appropriate.
 
 | Variable | Where it is used | Visibility |
 | --- | --- | --- |
-| `NEXT_PUBLIC_SUPABASE_URL` | Browser and server Supabase client | Public |
-| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Browser Supabase client | Public |
+| `SUPABASE_URL` | Server-side Supabase client | Server-only |
+| `SUPABASE_PUBLISHABLE_KEY` | Server-side Supabase client | Server-only |
 | `SUPABASE_SECRET_KEY` | Trusted server-only Supabase operations | Secret |
 | `DATABASE_URL` | Production application connection through the Supabase pooler | Secret |
 | `DIRECT_URL` | Drizzle schema migrations, using direct Postgres | Secret |
 
 Use the **Connect** panel of the Supabase project to obtain the two database URLs.
-Do not put the database password, secret key, or service-role key in a
-`NEXT_PUBLIC_*` variable or commit them to Git.
+Do not commit the database password or any API key to Git. Keep the secret key
+server-only. The current deployment intentionally keeps all Supabase variables
+server-only; a later browser-side Supabase client would require public values.
 
 ## Required migration before launch
 
