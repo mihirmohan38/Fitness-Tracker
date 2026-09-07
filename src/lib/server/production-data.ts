@@ -31,7 +31,13 @@ function db(): Sql {
   });
 }
 
-const textDate = (value: unknown) => value == null ? null : String(value).slice(0, 10);
+/**
+ * Postgres date columns are normally returned as ISO strings, but can also be
+ * hydrated as Date objects depending on the driver/runtime configuration.
+ * Never use Date#toString() here: its first ten characters are a weekday, not
+ * the YYYY-MM-DD value required by the scheduling helpers.
+ */
+export const textDate = (value: unknown) => value == null ? null : value instanceof Date ? value.toISOString().slice(0, 10) : String(value).slice(0, 10);
 const iso = (value: unknown) => value == null ? null : new Date(String(value)).toISOString();
 const parse = <T>(value: unknown, fallback: T): T => {
   if (value == null) return fallback;
