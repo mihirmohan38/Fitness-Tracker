@@ -40,7 +40,7 @@ Local development uses SQLite and stores its database at `data/training-log.db`.
 
 ## Vercel + Supabase
 
-The project includes an [environment template](.env.example) and a [deployment guide](docs/DEPLOYMENT.md). The current SQLite storage layer cannot persist data on Vercel; migrate it to Supabase Postgres, with authentication and row-level security, before deploying it publicly or using it for real training data.
+The project includes an [environment template](.env.example) and a [deployment guide](docs/DEPLOYMENT.md). Local development stays on SQLite. When `DATABASE_URL` is configured, hosted API requests persist to Supabase Postgres instead. Add authentication and row-level security before exposing real workout data on a public URL.
 
 ## Project documents
 

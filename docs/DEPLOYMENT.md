@@ -1,9 +1,9 @@
 # Vercel + Supabase deployment
 
-The app currently stores workouts in a local SQLite file through `better-sqlite3`.
-That works locally, but Vercel's filesystem is ephemeral and cannot retain workout
-data. Do not deploy the current data layer as production until it is migrated to
-Supabase Postgres.
+The app keeps local development and tests on a SQLite file through `better-sqlite3`.
+A hosted runtime with `DATABASE_URL` uses Supabase Postgres as its durable store and
+never writes a SQLite file under Vercel's ephemeral filesystem. Apply the checked-in
+Supabase migration before deploying.
 
 ## Environment variables
 
@@ -46,13 +46,9 @@ migration history.
 
 ## Current application boundary
 
-Local development and tests deliberately remain on SQLite. The application
-runtime has not yet been made asynchronous/Postgres-capable: its present
-Drizzle API relies on synchronous SQLite calls. Therefore the schema migration
-is necessary preparation, but setting `DATABASE_URL` alone will **not** switch
-the running Vercel application away from SQLite. A production data-adapter
-refactor is still required before it is safe to use this deployment for workout
-data.
+Local development and tests deliberately remain on SQLite. The production adapter
+is selected only when `DATABASE_URL` is configured, so hosted API requests use
+Supabase Postgres while local behaviour remains unchanged.
 
 Authentication and user ownership are likewise not implemented. Do not enable
 RLS on these tables until the application supplies a verified Supabase user ID
