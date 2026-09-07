@@ -24,17 +24,37 @@ Do not commit the database password or any API key to Git. Keep the secret key
 server-only. The current deployment intentionally keeps all Supabase variables
 server-only; a later browser-side Supabase client would require public values.
 
-## Required migration before launch
+## Applying the Supabase schema
 
-1. Replace the SQLite Drizzle dialect/schema/client with PostgreSQL equivalents.
-2. Add Supabase clients and row-level security so workouts are private to the
-   authenticated user.
-3. Apply the generated Postgres migration through `DIRECT_URL`.
-4. Remove `better-sqlite3` and `TRAINING_LOG_DB_PATH` once the migration is
-   verified.
-5. In Vercel, import this repository, set the project root to `training-log`,
-   add the environment variables, and deploy.
+The production schema is source controlled at
+`supabase/migrations/20260907110000_initial_training_log.sql`. It mirrors the
+SQLite tables and constraints (`programs`, `days`, `blocks`, `sets`, and
+`activities`) with Postgres types.
 
-The app currently has no authentication or user ownership column. Publishing it
-before step 2 would make the API unauthenticated, which is not appropriate for
-personal health data.
+For a one-time application, open **Supabase → SQL Editor**, paste that file,
+and run it. To apply it from a trusted local terminal instead, set `DIRECT_URL`
+in `.env.local` and run:
+
+```bash
+pnpm db:migrate:production
+```
+
+Use `DIRECT_URL` only for this command. Do not put it in browser code or expose
+it as a public Vercel variable. For a team/CI workflow, install the Supabase
+CLI, link the project, and run `supabase db push`; it applies the same checked-in
+migration history.
+
+## Current application boundary
+
+Local development and tests deliberately remain on SQLite. The application
+runtime has not yet been made asynchronous/Postgres-capable: its present
+Drizzle API relies on synchronous SQLite calls. Therefore the schema migration
+is necessary preparation, but setting `DATABASE_URL` alone will **not** switch
+the running Vercel application away from SQLite. A production data-adapter
+refactor is still required before it is safe to use this deployment for workout
+data.
+
+Authentication and user ownership are likewise not implemented. Do not enable
+RLS on these tables until the application supplies a verified Supabase user ID
+on every database operation; otherwise the unauthenticated API will fail or
+become improperly authorized.
