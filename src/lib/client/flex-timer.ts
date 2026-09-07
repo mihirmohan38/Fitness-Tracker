@@ -4,6 +4,15 @@ export const PREP_MS = 15_000;
 export const TOTAL_HOLDS = 16;
 
 export function newTimer(now: number): TimerState { return { index: 0, phase: "hold", running: true, endsAt: now + HOLD_MS, remainingMs: HOLD_MS, updatedAt: now, elapsedMs: 0, completed: [], skipped: [] }; }
+// A stored deadline is not evidence that the user kept stretching while away.
+export function restoreTimer(state: TimerState, now: number): TimerState {
+  return { ...state, running: false, remainingMs: state.phase === "done" ? 0 : state.remainingMs, endsAt: now + state.remainingMs, updatedAt: now };
+}
+export function snapshotTimer(state: TimerState, now: number): TimerState {
+  const current = advanceTimer(state, now);
+  if (!current.running) return current;
+  return { ...current, remainingMs: Math.max(0, current.endsAt - now), elapsedMs: current.elapsedMs + Math.max(0, now - current.updatedAt), updatedAt: now };
+}
 export function advanceTimer(state: TimerState, now: number): TimerState {
   if (!state.running || state.phase === "done" || now < state.endsAt) return state;
   const next = { ...state, completed: [...state.completed], skipped: [...state.skipped] };

@@ -55,8 +55,9 @@ test('hold and prep pause, Previous, Skip and early finish preserve truthful par
   await page.getByRole('button', { name: 'Pause and return to Today', exact: true }).click();
   await expect(page).toHaveURL(`/?date=${date}`);
   await page.getByRole('button', { name: 'Continue Flexibility', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Resume', exact: true })).toBeVisible();
   await expect(page.getByRole('timer')).toHaveText('00:20');
+  await page.getByRole('button', { name: 'Resume', exact: true }).click();
   await page.clock.fastForward(20_000);
   await expect(page.getByRole('status')).toHaveText('Rest and prepare');
   await page.getByRole('button', { name: 'Pause', exact: true }).click();

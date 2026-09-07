@@ -18,7 +18,7 @@ export function Today({ initialDate }: { initialDate?: string }) {
   async function start(block: TrainingBlock) {
     if (busy) return;
     setBusy(block.id); setSaveError("");
-    try { if (block.status !== "in_progress") await request<TodayResponse>(`/api/blocks/${encodeURIComponent(block.id)}`, { action: "start" }); router.push(`${blockHref(block)}${block.kind === "flexibility" ? "?resume=1" : ""}`); } catch (reason) { setSaveError((reason as Error).message); setBusy(null); }
+    try { if (block.status !== "in_progress") await request<TodayResponse>(`/api/blocks/${encodeURIComponent(block.id)}`, { action: "start" }); router.push(`${blockHref(block)}${block.kind === "flexibility" && block.status === "not_started" ? "?start=1" : ""}`); } catch (reason) { setSaveError((reason as Error).message); setBusy(null); }
   }
   async function skip(block: TrainingBlock) { if (busy) return; setBusy(block.id); try { const result = await request<TodayResponse>(`/api/blocks/${encodeURIComponent(block.id)}`, { action: "skip" }); setData(result); setPreview(null); } catch (reason) { setSaveError((reason as Error).message); } finally { setBusy(null); } }
   const subtitle = data ? `Week ${data.program.weekNumber} of ${data.program.totalWeeks}${data.program.isCalibration ? ` · Calibration week ${data.program.weekNumber} of 2` : ""}` : "Your daily training";

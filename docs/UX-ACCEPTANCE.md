@@ -49,7 +49,7 @@ Use a clean local database for the first journey. Test at a narrow phone width (
 - [ ] Hold/rest phase, movement, side where applicable, round, position out of 16, and next movement are unambiguous. Prep shows the upcoming side; the final hold has no next hold. Position is not mislabeled as completed count after a skip.
 - [ ] Pause freezes either phase and its remaining time. Resume continues without a reset; Pause/Resume stays in the same reachable position. Timestamp-based transitions remain correct when callbacks are delayed; paused time never advances phases.
 - [ ] Previous/Restart do not double-count a hold. Skip leaves an unperformed hold unperformed and begins prep. A routine with any skipped/unperformed hold cannot become Complete simply because its sequence ended.
-- [ ] Finish early shows the completed count and requires a deliberate `Finish as partial` action. Back to Today pauses and retains In progress; Continue resumes the saved phase directly. Completing all sixteen holds returns to Today with Flexibility complete; no prep follows the final hold.
+- [ ] Finish early shows the completed count and requires a deliberate `Finish as partial` action. Back to Today pauses, saves, and retains In progress; Continue opens the saved phase paused and requires explicit Resume. Browser Back, route exit, hidden, and pagehide also pause; returning or reloading never counts away time or auto-resumes. Completing all sixteen holds returns to Today with Flexibility complete; no prep follows the final hold.
 - [ ] Optional discomfort note applies to the routine, without per-hold prompts. Timer operation does not depend on sound, vibration, or frequent taps.
 
 ## Other activities, History, Program, and Review
