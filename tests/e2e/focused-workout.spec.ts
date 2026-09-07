@@ -150,8 +150,8 @@ test('desktop prior actual suggestion preserves units and reps but never copies 
   await page.getByRole('button', { name: 'Start Upper B', exact: true }).click();
   await chooseWorkoutExercise(page, 'Incline dumbbell press');
   const previous = page.getByRole('form', { name: 'Incline dumbbell press set 1', exact: true });
+  await previous.getByRole('group', { name: 'Load unit', exact: true }).getByRole('button', { name: 'kg', exact: true }).click();
   await previous.getByLabel('Load', { exact: true }).fill('20.25');
-  await previous.getByLabel('Unit', { exact: true }).selectOption('kg');
   await expect(previous.getByLabel('Load', { exact: true })).toHaveValue('20.25');
   await previous.getByRole('button', { name: 'Increase Load', exact: true }).click();
   await expect(previous.getByLabel('Load', { exact: true })).toHaveValue('21.25');
@@ -165,7 +165,7 @@ test('desktop prior actual suggestion preserves units and reps but never copies 
   await chooseWorkoutExercise(page, 'Incline dumbbell press');
   const current = page.getByRole('form', { name: 'Incline dumbbell press set 1', exact: true });
   await expect(current.getByLabel('Load', { exact: true })).toHaveValue('20.25');
-  await expect(current.getByLabel('Unit', { exact: true })).toHaveValue('kg');
+  await expect(current.getByRole('group', { name: 'Load unit', exact: true }).getByRole('button', { name: 'kg', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(current.getByLabel('Reps', { exact: true })).toHaveValue('9');
   await expect(current.getByLabel('RIR', { exact: true })).toHaveValue('');
   await expect(page.getByText(/Suggested from/)).toBeVisible();

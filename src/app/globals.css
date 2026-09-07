@@ -215,7 +215,24 @@ summary { cursor:pointer; min-height:44px; padding:10px 0; font-size:.9375rem; }
 .active-values { display:grid; gap:16px; }
 .stepper-label { display:flex; align-items:center; justify-content:space-between; min-height:28px; gap:12px; margin-bottom:5px; }
 .stepper-label label { font-size:.9375rem; font-weight:600; }
-.stepper-label select { width:70px; min-height:44px; padding:5px 9px; border:0; background:var(--quiet); font-size:.9375rem; margin-top:-8px; margin-bottom:-3px; }
+.load-unit { display:inline-flex; border:1px solid var(--line); border-radius:7px; padding:2px; gap:2px; background:var(--quiet); }
+.load-unit button { min-width:44px; min-height:44px; padding:5px 12px; border-radius:4px; color:var(--muted); background:transparent; font-size:.9375rem; }
+.load-unit button[aria-pressed="true"] { color:white; background:var(--action); font-weight:650; box-shadow:inset 0 -3px 0 var(--action-dark); }
+.field-label { display:block; font-size:.875rem; color:var(--muted); margin-bottom:6px; }
+.set-comment .text-button { padding:0; min-height:44px; color:var(--muted); font-size:.875rem; }
+.set-comment textarea { min-height:80px; }
+.training-week { margin:-12px 0 18px; }
+.week-controls { display:flex; justify-content:space-between; align-items:center; gap:8px; }
+.week-controls p { font-size:.875rem; color:var(--muted); }
+.week-arrow { min-width:44px; min-height:44px; background:none; color:var(--action-dark); font-size:1.75rem; }
+.week-days { display:grid; grid-template-columns:repeat(auto-fit,minmax(max(44px,2.75rem),1fr)); gap:4px; }
+.week-day { min-width:44px; min-height:80px; padding:6px 1px 3px; border:1px solid transparent; border-radius:6px; display:flex; flex-direction:column; align-items:center; gap:3px; color:var(--ink); background:transparent; }
+.week-day-name,.week-day-focus { font-size:.75rem; line-height:1.2; }
+.week-day strong { font-size:1.0625rem; line-height:1.2; }
+.week-day[aria-pressed="true"] { background:var(--quiet); border:2px solid var(--action); padding:5px 0 2px; }
+.week-day[aria-current="date"] strong { text-decoration:underline; text-underline-offset:3px; }
+.week-today { font-size:.625rem; line-height:1.2; color:var(--action-dark); font-weight:650; }
+.back-to-today { display:block; margin-left:auto; font-size:.8125rem; }
 .stepper-controls { display:grid; grid-template-columns:60px minmax(0,1fr) 60px; align-items:stretch; min-height:64px; border:1px solid #c4d1e1; border-radius:9px; background:white; overflow:hidden; }
 .stepper-controls button { min-width:52px; min-height:60px; border-radius:0; color:var(--action-dark); font-size:1.9rem; font-weight:500; background:#eef3fa; }
 .stepper-controls button:hover { background:#e2ecfa; }

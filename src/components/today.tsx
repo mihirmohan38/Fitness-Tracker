@@ -3,13 +3,17 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import type { TodayResponse, TrainingBlock } from "@/lib/contracts";
+import type { BlockOnePlan } from "@/data/block-1";
 import { request, useResource } from "@/lib/client/api";
 import { blockHref, chicagoDate, dateLabel, target } from "@/lib/client/format";
 import { ErrorNotice, Icon, Loading, Modal, PageShell, Status } from "@/components/ui";
+import { TrainingWeek } from "@/components/training-week";
+import { trainingFocus } from "@/lib/client/training-week";
 
 export function Today({ initialDate }: { initialDate?: string }) {
   const [date, setDate] = useState(() => initialDate ?? chicagoDate());
   const { data, setData, error, reload } = useResource<TodayResponse>(`/api/today?date=${date}`);
+  const { data: program, error: programError, reload: reloadProgram } = useResource<{ program: BlockOnePlan }>("/api/program");
   const [preview, setPreview] = useState<TrainingBlock | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [saveError, setSaveError] = useState("");
@@ -24,8 +28,9 @@ export function Today({ initialDate }: { initialDate?: string }) {
   const subtitle = data ? `Week ${data.program.weekNumber} of ${data.program.totalWeeks}${data.program.isCalibration ? ` · Calibration week ${data.program.weekNumber} of 2` : ""}` : "Your daily training";
   const currentData = data?.date === date ? data : null;
   const scheduled = currentData && [currentData.mainBlock, ...currentData.laterBlocks, ...currentData.optionalBlocks, ...currentData.completedBlocks].find((block) => block?.category === "main");
-  const focus = scheduled ? /upper/i.test(scheduled.name) ? "Upper" : /lower/i.test(scheduled.name) ? "Lower" : /speed/i.test(scheduled.name) ? "Speed" : /run/i.test(scheduled.name) ? "Run / Sport" : /recovery/i.test(scheduled.name) ? "Recovery" : scheduled.name : undefined;
+  const focus = scheduled ? trainingFocus(scheduled.name) : undefined;
   return <PageShell title={dateLabel(date)} subtitle={subtitle} focus={focus} action={<div className="brand-mark"><Icon name="today" /></div>}>
+    {program ? <TrainingWeek date={date} plan={program.program} onChange={chooseDate} disabled={!!busy} /> : programError ? <ErrorNotice message={programError} retry={reloadProgram} /> : <Loading label="Loading training week…" />}
     {error ? <ErrorNotice message={error} retry={reload} /> : !currentData ? <Loading /> : <>
       <div className="day-progress"><p><strong>{data!.progress.requiredCompleted}</strong> of {data!.progress.requiredTotal} required blocks complete</p><div className="progress-dashes" aria-hidden="true">{Array.from({ length: data!.progress.requiredTotal }, (_, index) => <i key={index} className={index < data!.progress.requiredCompleted ? "done" : ""} />)}</div></div>
       {saveError && <ErrorNotice message={saveError} />}
@@ -36,7 +41,6 @@ export function Today({ initialDate }: { initialDate?: string }) {
         {!!data!.completedBlocks.length && <><h2 className="section-heading">Recorded</h2>{data!.completedBlocks.map((block) => <BlockCard key={block.id} block={block} start={start} preview={setPreview} busy={busy} />)}</>}
       </div>
     </>}
-    <details className="quiet-section"><summary>View another training day</summary><label><span>Training date</span><input type="date" value={date} onChange={(event) => { if (event.target.value) chooseDate(event.target.value); }} /></label>{date !== chicagoDate() && <button className="text-button" onClick={() => chooseDate(chicagoDate())}>Back to today</button>}</details>
     {preview && <Modal title={preview.name} onClose={() => setPreview(null)}><p className="muted">{preview.estimatedMinutes > 0 ? `About ${preview.estimatedMinutes} min` : preview.summary}</p>{preview.setupNotes && <p className="notice" style={{ marginTop: 16 }}>{preview.setupNotes}</p>}<ol className="preview-list">{preview.prescription.activities.map((activity) => <li key={activity.key}><strong>{activity.name}</strong><p>{target(activity)}</p></li>)}</ol>{preview.kind === "flexibility" && <p className="small muted">Two complete rounds. Each 30-second hold is followed by 15 seconds to rest and prepare. The next hold starts automatically.</p>}<p className="small muted">{preview.previousPerformance ? `Last recorded ${dateLabel(preview.previousPerformance.date, "short")}` : "No previous session recorded."}</p><div className="dialog-actions">{["not_started", "in_progress"].includes(preview.status) ? <><button className="button primary full" disabled={!!busy} onClick={() => start(preview)}>{preview.status === "in_progress" ? "Continue" : "Start"} {preview.name}</button><details><summary>Other actions</summary><button className="text-button" disabled={!!busy} onClick={() => skip(preview)}>Skip {preview.name}</button></details></> : <button className="button secondary" onClick={() => router.push(`/history/${date}`)}>View recorded details</button>}</div></Modal>}
   </PageShell>;
 }

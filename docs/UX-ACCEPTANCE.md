@@ -11,6 +11,7 @@ Use a clean local database for the first journey. Test at a narrow phone width (
 - [ ] Seeded Monday shows Upper A, handstand, and flexibility as three independent required blocks, with warm-up inside Upper A. Upper A has eight activities; its day-level handstand and flexibility are not duplicated inside the workout.
 - [ ] Every day, including Wednesday, Sunday, and Saturday, includes required flexibility with `16 holds · About 12 min`. Optional work never increases the required-work denominator.
 - [ ] Within five seconds of opening Today, the date, calibration week, next block, and its primary action are apparent. Later, optional, and completed work remain findable without competing primary actions.
+- [ ] An always-visible Sunday–Saturday week strip replaces the old date disclosure. Each day has a 44px target, date/focus accessible name, selected state, and separate Today marker. Previous/next stop at six-week program boundaries; selecting a day preserves its query and Start/preview behavior. The primary Start remains visible at 390×844.
 - [ ] One tap on Start/Continue opens the active block directly. Card-body activation opens the concise preview without starting the block. Both work by keyboard and have distinct accessible names; preview can be closed without a state change.
 - [ ] Later blocks have direct Start/Continue actions. An unfinished workout or handstand block does not prevent starting flexibility.
 - [ ] After Upper A finishes, Today retains its result and promotes the next pending required block. Flexibility remains unperformed. Complete, In progress, Partial, Skipped, and Replaced use visible words; the all-complete state is truthful.
@@ -22,12 +23,14 @@ Use a clean local database for the first journey. Test at a narrow phone width (
 - [ ] Every expanded exercise distinguishes target, starting reference, previous exposure, and editable actuals. First-exposure actual fields are blank; `Last time: no data` is honest. Targets are never input placeholders or silently logged values.
 - [ ] Load mode defaults sensibly per exercise. Added weight, external weight, bodyweight, named band, and no-load cases show only relevant controls. `thick green band` stays a description; +20 lb remains added weight, not total bodyweight.
 - [ ] A normal set can be entered with load, unit, reps, RIR, and Complete set. Numeric keyboards and decimal load entry work. A unilateral set exposes one load and explicitly labeled left and right results.
-- [ ] Next-set load and unit copy forward only into untouched fields. Reps and RIR remain blank. Editing an earlier set does not overwrite entered later values. Previous-performance copying requires an explicit user action.
+- [ ] Next-set load, unit, and reps copy forward as editable suggestions only into untouched fields. RIR and Comment remain blank. Editing an earlier set does not overwrite entered later values.
 - [ ] Blank required results or invalid numbers cannot be completed; an inline error preserves the entered values. Missing RIR is allowed and later listed as missing evidence. Prescription ranges remain guidance and do not reject a truthful out-of-range actual result.
 - [ ] Completing a set saves once, gives immediate pending/confirmed feedback, and starts rest only on successful completion. Rapid double taps do not add a second entry. Failure leaves the entry visible with Retry.
 - [ ] Set completion never collapses the focused exercise or unexpectedly shifts the next input. With the keyboard open, the current fields and completion control remain reachable; sticky controls do not obscure them.
 - [ ] Completed sets can be corrected without duplicating the set or restarting rest. Extra sets and optional exercise details/notes are accessible but do not interrupt ordinary logging.
 - [ ] lb and kg retain their original values and units through save, reopening, History, and export. Changing the unit does not silently reinterpret a saved value.
+- [ ] Visible lb/kg buttons expose their pressed state and convert only the editable current load using 1 kg = 2.2046226218 lb, one-decimal display, and stable repeated roundtrips. Blank stays blank. Provenance remains intact.
+- [ ] Add comment is quiet and closed by default. Comment opens inline, hides without clearing, persists on Complete/correction, and existing text can be edited. Complete set stays above the fold while the comment is closed.
 
 ## Rest timer
 

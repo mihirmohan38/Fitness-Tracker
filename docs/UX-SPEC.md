@@ -33,11 +33,12 @@ Answer `What do I do now?` before showing totals or history.
 ### Mobile layout, top to bottom
 
 1. **Date line and focus** — `Monday, Sep 7`, a concise scheduled focus such as `Upper`, `Lower`, `Speed`, `Run/Sport`, or `Recovery`, and `Week 1 of 6 · Calibration`. The focus comes from the scheduled primary block, even after that block is completed.
-2. **Day progress** — plain text such as `1 of 3 required blocks complete` plus a slim vertical rail.
-3. **Do now** — one emphasized card for the next main block.
-4. **Later today** — handstand when prescribed and flexibility on all seven days.
-5. **Optional** — clearly separated; never counted as incomplete.
-6. **Completed** — collapsed summaries at the bottom.
+2. **Training week** — always-visible Sunday–Saturday day buttons with short focus labels, a selected state, a distinct Today marker, and bounded previous/next week controls.
+3. **Day progress** — plain text such as `1 of 3 required blocks complete` plus a slim vertical rail.
+4. **Do now** — one emphasized card for the next main block.
+5. **Later today** — handstand when prescribed and flexibility on all seven days.
+6. **Optional** — clearly separated; never counted as incomplete.
+7. **Completed** — collapsed summaries at the bottom.
 
 ### Main card
 
@@ -80,6 +81,41 @@ State is shown in words, not only color.
 
 No streak, readiness score, motivational quote, calorie estimate, weekly chart, or `you are falling behind` language appears on Today.
 
+### Small-control revision: units, comment, and training week
+
+The September 7 screenshots expose hidden actions, not a need for more decoration. Replace the load dropdown with two visible choices and the browser-style date disclosure with a seven-day working strip. Keep the existing paper `#F6F8FB`, ink `#142033`, blue `#1769E0`, quiet `#EAF0F6`, and line `#DCE3EC` tokens; retain the current sans-serif controls and tabular timer/load numerals. Align content left, use 4px/8px spacing, and keep every day/unit target at least 44px.
+
+```text
+Monday, Sep 7                 Upper · Week 1
+[‹]             Sep 6–12                 [›]
+ Sun   Mon   Tue   Wed   Thu   Fri   Sat
+  6    [7]    8     9    10    11    12
+Lower Upper Speed Rest Upper Run   Box
+       Today
+0 of 3 complete
+Do now: Upper A                     [Start]
+
+Weighted pull-up · Set 1 of 3
+3–5 reps · Target RIR 1–2
+Plan start · 15–20 lb range
+Load                         [lb | kg]
+[−]               15               [+]
+Reps / RIR controls
+Add comment
+[Complete set]
+
+Comment (opened only by request or existing text)
+[Smooth reps; left shoulder felt tight      ]
+Hide comment
+[Complete set]
+```
+
+Gym-context critique: seven full day names and full focus titles would crowd a 390px screen. Use three-letter weekdays and short focus words, with full dates/focus in accessible names. The strip is a navigator, not a second dashboard: no extra totals, swipes, calendar grid, or third-party date picker. Selected day gets a blue outlined/filled state; the actual current date has a separate visible Today marker and `aria-current=date`. Previous/next week retain the selected weekday and stop at program boundaries. At larger text sizes the day layout may wrap instead of clipping.
+
+Unit buttons use `aria-pressed` and convert the editable load with 1 kg = 2.2046226218 lb, rounded to one decimal without trailing `.0`. A blank load remains blank. Keep a small original-amount anchor inside the existing draft so repeated toggles do not compound rounding; typing/stepping the load replaces that anchor. Never rewrite prior saved history or change its provenance label. Save only the visible chosen value/unit through the existing endpoint.
+
+The active set's singular Comment is quiet and closed by default; opening it adds one inline textarea. Existing text opens for editing, hiding never clears it, and saving/correcting uses the existing set details. A comment is not copied to the next set. The closed state must preserve an unobscured Complete set action at 390×844; the deliberately opened textarea may scroll. Extensive session details stay in their drawer.
+
 ## 4. Block preview
 
 ### Job
@@ -107,7 +143,7 @@ For a set-based workout, each activity line shows the target in one compact sent
 - Palette: paper `#F6F8FB`, ink `#142033`, action `#1769E0`, timing `#965000`, line `#DCE3EC`, complete `#087F5B`.
 - Type: existing Avenir Next / Segoe UI body; SFMono-Regular / Menlo for editable values and timer. Exercise name 26–32px, values 36–44px, rest timer 96–120px at phone width.
 - Layout: one 680px maximum working column. At 390×844 the current exercise, prescription, values, and completion action fit without scrolling when the keyboard is closed. The main action stays in the same lower-screen position across states; the page can grow for enlarged text.
-- Controls: minimum 44px, preferred 52–60px. Reps and RIR step by 1; load steps by 2.5 lb or 1 kg. Tapping the number opens direct numeric editing and preserves typed decimals. Unit changes retain the entered number and never silently convert it.
+- Controls: minimum 44px, preferred 52–60px. Reps and RIR step by 1; load steps by 2.5 lb or 1 kg. Tapping the number opens direct numeric editing and preserves typed decimals. The visible lb/kg toggle converts the editable load to preserve its physical amount; existing saved history is unchanged until an explicit correction is saved.
 - Distinctive element: the current set becomes a single training instrument; after completion, the rest timer takes approximately half the viewport. Existing daily progress rail remains on Today.
 
 ### State sketches

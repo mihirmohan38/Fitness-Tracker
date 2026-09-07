@@ -68,7 +68,7 @@ export async function freezeClock(page: Page) {
 
 export async function openTrainingDay(page: Page, date: string) {
   await freezeClock(page);
-  await page.goto('/');
-  await page.getByText('View another training day', { exact: true }).click();
-  await page.getByLabel('Training date', { exact: true }).fill(date);
+  // Fixture setup uses the supported date URL. Week-strip interactions are
+  // exercised independently instead of coupling every scenario to navigation.
+  await page.goto(`/?date=${date}`);
 }

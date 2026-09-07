@@ -76,7 +76,7 @@ test('workout records band, original units, RIR and explicit rest; finish remain
   await first.getByRole('button', { name: 'Complete set 1', exact: true }).click();
   expect((await readBlock(request, date, 'upper_a')).actual.sets.filter(set => set.exerciseKey === 'bench_press')).toHaveLength(0);
   await first.getByLabel('Load', { exact: true }).fill('140');
-  await first.getByLabel('Unit', { exact: true }).selectOption('lb');
+  await first.getByRole('group', { name: 'Load unit', exact: true }).getByRole('button', { name: 'lb', exact: true }).click();
   await first.getByLabel('Reps', { exact: true }).fill('6');
   await first.getByLabel('RIR', { exact: true }).fill('1');
   await first.getByRole('button', { name: 'Complete set 1', exact: true }).click();
@@ -97,8 +97,8 @@ test('workout records band, original units, RIR and explicit rest; finish remain
   await expect(second.getByLabel('Load', { exact: true })).toHaveValue('140.5');
   await expect(second.getByLabel('Reps', { exact: true })).toHaveValue('6');
   await expect(second.getByLabel('RIR', { exact: true })).toHaveValue('');
+  await second.getByRole('group', { name: 'Load unit', exact: true }).getByRole('button', { name: 'kg', exact: true }).click();
   await second.getByLabel('Load', { exact: true }).fill('60');
-  await second.getByLabel('Unit', { exact: true }).selectOption('kg');
   await second.getByLabel('Reps', { exact: true }).fill('5');
   await second.getByLabel('RIR', { exact: true }).fill('2');
   await second.getByRole('button', { name: 'Complete set 2', exact: true }).click();
@@ -163,7 +163,7 @@ test('unilateral work records one load and distinct left and right reps', async 
   await page.getByRole('dialog').getByRole('combobox', { name: 'Load mode', exact: true }).selectOption('external_weight');
   await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click();
   await row.getByLabel('Load', { exact: true }).fill('40');
-  await row.getByLabel('Unit', { exact: true }).selectOption('lb');
+  await row.getByRole('group', { name: 'Load unit', exact: true }).getByRole('button', { name: 'lb', exact: true }).click();
   await row.getByLabel('Left reps', { exact: true }).fill('8');
   await row.getByLabel('Right reps', { exact: true }).fill('7');
   await row.getByLabel('RIR', { exact: true }).fill('2');

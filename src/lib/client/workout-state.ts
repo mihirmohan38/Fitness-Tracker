@@ -7,10 +7,26 @@ export type SetDraft = {
   leftSeconds: string; rightSeconds: string; note: string; variation: string;
   quality: string; contactHeight: string; distance: string; done: boolean; touched: boolean;
   source: string; repSource: string;
+  loadAnchor?: { load: string; unit: "lb" | "kg" };
 };
 export type WorkoutRest = { setId: number; exerciseKey: string; setNumber: number; startedAt: number; targetSeconds: number; pausedAt: number | null; pausedMs: number; endedAt: number | null };
 const str = (value: JsonValue | undefined) => value === null || value === undefined ? "" : String(value);
 export const numberOrNull = (value: string) => value.trim() === "" ? null : Number(value);
+export function convertLoad(load: string, from: "lb" | "kg", to: "lb" | "kg"): string {
+  if (load.trim() === "" || from === to) return load;
+  const converted = from === "lb" ? Number(load) / 2.2046226218 : Number(load) * 2.2046226218;
+  return Number.isFinite(converted) ? String(Math.round(converted * 10) / 10) : load;
+}
+export function editDraft(draft: SetDraft, change: Partial<SetDraft>): SetDraft {
+  const updated = { ...draft, ...change, touched: true };
+  if (change.load !== undefined) updated.loadAnchor = undefined;
+  else if (change.unit && change.unit !== draft.unit) {
+    const anchor = draft.loadAnchor ?? { load: draft.load, unit: draft.unit };
+    updated.load = convertLoad(anchor.load, anchor.unit, change.unit);
+    updated.loadAnchor = anchor;
+  }
+  return updated;
+}
 export const loadModes: { value: LoadMode; label: string }[] = [
   { value: "external_weight", label: "External weight" }, { value: "bodyweight", label: "Bodyweight" },
   { value: "added_weight", label: "Added weight" }, { value: "machine_assistance", label: "Machine assistance" },
