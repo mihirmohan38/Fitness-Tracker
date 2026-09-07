@@ -1,0 +1,16 @@
+graph LR
+    A["TODAY<br/>Mon - Week 1 - Calibration<br/>0 of 3 required blocks<br/>DO NOW: Upper A - Start<br/>LATER: Handstand<br/>LATER: Flexibility<br/>Today - History - Program - Review"]
+    B["BLOCK OVERVIEW<br/>Upper A - about 60 min<br/>Warm-up<br/>High pulls - 3 x 2-3<br/>Weighted pull-up - 3 x 3-5<br/>Bench - 3 x 4-6<br/>Rows - OHP - Rings - Accessory<br/>Start Upper A"]
+    C["ACTIVE WORKOUT<br/>Full list with one exercise open<br/>Bench - 3 x 4-6 - 1 to 2 RIR<br/>Previous 135 lb - 6/6/5<br/>Set 1: 140 lb - 6 - RIR 1 - DONE<br/>Set 2: 140 lb - blank - OPEN<br/>Compact rest tray OR Review and finish"]
+    D["FLEXIBILITY - REQUIRED DAILY<br/>Pigeon stretch - left<br/>HOLD 00:30 then PREP 00:15<br/>Hold 2 of 16 - Round 1 of 2<br/>Next: pigeon - right - auto-starts<br/>Pause / Resume - Finish early<br/>About 12 minutes"]
+    E["WEEKLY REVIEW<br/>Selected Sunday-Saturday dates<br/>Block 1 v1.0<br/>Required states - optional separate<br/>Skipped - replaced - upcoming<br/>Prescription vs actual<br/>RIR - measured rest - symptoms - notes<br/>Export week JSON"]
+    F["PROGRAM<br/>Block 1 - version 1.0<br/>Week schedule<br/>Sun Lower A or B<br/>Mon Upper A<br/>Tue Speed<br/>Wed Recovery<br/>Thu Upper B<br/>Fri Run or sport<br/>Sat Boxing plus Handstand<br/>Flexibility required every day"]
+
+    A -->|Card body: preview| B
+    A -->|Start or Continue directly| C
+    B -->|Start| C
+    A -->|Start or Continue flexibility| D
+    C -->|Finish block| A
+    D -->|Finish routine| A
+    A -->|Review tab| E
+    A -->|Program tab| F

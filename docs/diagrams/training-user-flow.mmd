@@ -1,0 +1,18 @@
+graph TD
+    A[Open Today] --> B[See one next action]
+    B --> C{Start or Continue block directly}
+    B --> P[Card body opens concise preview]
+    P -->|Start or Continue| C
+    C --> D[Workout with warm-up inside]
+    C --> E[Run skill or class]
+    C --> F[Daily flexibility - 2 full rounds - 12 minutes]
+    D --> G[Record actual work]
+    E --> G
+    F --> G
+    G --> H[Return to Today]
+    H --> I{Required work left}
+    I -->|Yes| B
+    I -->|No| J[Day complete]
+    J --> K[Weekly evidence and JSON]
+    K --> L[Fitness project review]
+    L --> M[Human-approved plan update]

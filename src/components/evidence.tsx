@@ -1,0 +1,58 @@
+"use client";
+
+import Link from "next/link";
+import { useRef, useState } from "react";
+import type { HistoryDay, HistoryResponse, TrainingBlock, WeeklyReportResponse } from "@/lib/contracts";
+import { downloadJson, useResource } from "@/lib/client/api";
+import { chicagoDate, clock, dateLabel, loadLabel, target, weekRange } from "@/lib/client/format";
+import { ErrorNotice, Loading, PageShell, Status } from "@/components/ui";
+
+export function History({ exercise }: { exercise?: string }) {
+  const [offset, setOffset] = useState(0);
+  const { data, error, reload } = useResource<HistoryResponse>(`/api/history?limit=20&offset=${offset}`);
+  const relevantDays = exercise ? data?.days.filter((day) => day.blocks.some((block) => block.actual.sets.some((set) => set.exerciseKey === exercise))) : data?.days;
+  const exerciseName = data?.days.flatMap((day) => day.blocks).flatMap((block) => block.prescription.activities).find((a) => a.key === exercise)?.name;
+  return <PageShell title={exercise ? exerciseName || "Exercise history" : "History"} subtitle={exercise ? "Previous exposures, in the units you entered" : "Prescribed work and recorded actuals"}>
+    {exercise && <Link href="/history" className="text-button">All training history</Link>}
+    {error ? <ErrorNotice message={error} retry={reload} /> : !data ? <Loading label="Loading history…" /> : !relevantDays?.length ? <div className="empty-state"><h2>{exercise ? "No recorded exposures" : "No recorded sessions yet"}</h2><p className="muted">Your recorded training will appear here.</p><Link className="button primary" href="/">Go to Today</Link></div> : <>
+      {relevantDays.map((day) => exercise ? <section className="report-session" key={day.date}><h2>{dateLabel(day.date)}</h2>{day.blocks.filter((block) => block.actual.sets.some((set) => set.exerciseKey === exercise)).map((block) => <BlockEvidence key={block.id} block={block} onlyExercise={exercise} />)}</section> : <Link href={`/history/${day.date}`} className="history-day" key={day.date}><div className="history-day-heading"><h2>{dateLabel(day.date)}</h2><span aria-hidden="true">›</span></div><p>Program week {day.programWeek}</p>{day.blocks.map((block) => <div className="history-block" key={block.id}><span>{block.name}{block.replacement ? ` → ${block.replacement.activityType}` : ""}</span><Status status={block.status} /></div>)}</Link>)}
+      <div className="button-row" style={{ marginTop: 20 }}>{offset > 0 && <button className="button secondary" onClick={() => setOffset(Math.max(0, offset - 20))}>Newer days</button>}{data.nextOffset !== null && <button className="button secondary" onClick={() => setOffset(data.nextOffset!)}>Older days</button>}</div>
+    </>}
+  </PageShell>;
+}
+
+export function HistoryDetail({ date }: { date: string }) {
+  const { data, error, reload } = useResource<HistoryResponse>(`/api/history?date=${date}`);
+  return <PageShell title={dateLabel(date)} subtitle="Prescription and recorded work"><Link className="text-button" href="/history">Back to history</Link>{error ? <ErrorNotice message={error} retry={reload} /> : !data ? <Loading /> : !data.days.length ? <p className="empty-state">No session is recorded for this date.</p> : data.days[0].blocks.map((block) => <BlockEvidence key={block.id} block={block} />)}</PageShell>;
+}
+
+export function Review() {
+  const [range, setRange] = useState(weekRange);
+  const [from, setFrom] = useState(range.from);
+  const [to, setTo] = useState(range.to);
+  const [exportMessage, setExportMessage] = useState("");
+  const [exportError, setExportError] = useState("");
+  const exporting = useRef(false);
+  async function exportData(all = false) { if (exporting.current) return; exporting.current = true; setExportMessage("Preparing JSON…"); setExportError(""); try { await downloadJson(all ? "/api/export" : `/api/reports/weekly?from=${range.from}&to=${range.to}`, all ? "training-log-export.json" : `training-week-${range.from}.json`); setExportMessage(all ? "All training data exported." : "Week JSON exported."); } catch (reason) { setExportMessage(""); setExportError(`Export not completed. ${(reason as Error).message}`); } finally { exporting.current = false; } }
+  const { data, error, reload } = useResource<WeeklyReportResponse>(`/api/reports/weekly?from=${range.from}&to=${range.to}`);
+  const upcoming = data?.sessions.filter((day) => day.date > chicagoDate()).flatMap((day) => day.blocks).filter((block) => block.required && block.status === "not_started").length ?? 0;
+  return <PageShell title="Weekly review" subtitle={data ? `${data.program.name} · Week ${data.program.weekNumber}${data.program.isCalibration ? " · Calibration" : ""}` : "Your training evidence"} wide>
+    <form className="review-range" onSubmit={(event) => { event.preventDefault(); setRange({ from, to }); }}><label><span>From</span><input type="date" required value={from} max={to} onChange={(event) => setFrom(event.target.value)} /></label><label><span>To</span><input type="date" required value={to} min={from} onChange={(event) => setTo(event.target.value)} /></label><button className="button secondary">View period</button></form>
+    {error ? <ErrorNotice message={error} retry={reload} /> : !data ? <Loading label="Preparing your evidence…" /> : <>
+      <div className="button-row"><a href={`/api/reports/weekly?from=${range.from}&to=${range.to}`} className="button primary" download={`training-week-${range.from}.json`} onClick={(event) => { event.preventDefault(); exportData(); }}>Export week JSON</a><a href="/api/export" className="button secondary" download onClick={(event) => { event.preventDefault(); exportData(true); }}>Export all data</a></div>
+      {exportMessage && <p role="status" className="small muted" style={{ marginTop: 10 }}>{exportMessage}</p>}{exportError && <ErrorNotice message={exportError} />}
+      <div className="evidence-summary" aria-label="Required block results">{([{ key: "complete", label: "Complete" }, { key: "partial", label: "Partial" }, { key: "skipped", label: "Skipped" }, { key: "replaced", label: "Replaced" }] as const).map((item) => <div key={item.key}><strong>{data.requiredSummary[item.key]}</strong><span>{item.label}</span></div>)}</div>
+      <p className="muted small">{data.requiredSummary.total} required blocks in this period. {data.requiredSummary.not_started - upcoming} not started. {upcoming} upcoming. {data.requiredSummary.in_progress} in progress.</p>
+      {!!data.missingCalibrationFields.length && <section className="quiet-section"><h2>Missing calibration details</h2><ul className="plain-list">{data.missingCalibrationFields.map((entry, index) => { const block = data.sessions.flatMap((day) => day.blocks).find((b) => b.id === entry.blockId); const activity = block?.prescription.activities.find((a) => a.key === entry.exerciseKey); return <li key={index}><strong>{activity?.name ?? entry.exerciseKey.replaceAll("_", " ")}, set {entry.setNumber}</strong><p className="small muted">{dateLabel(entry.date, "short")} · {entry.fields.map((field) => ({ rir: "RIR", restSeconds: "Rest", loadValue: "Load", bandLabel: "Band name" }[field] ?? field.replaceAll("_", " "))).join(", ")} not recorded</p></li>; })}</ul></section>}
+      {!!data.symptomNotes.length && <section className="quiet-section"><h2>Symptom check-ins</h2><ul className="plain-list">{data.symptomNotes.map((entry, i) => <li key={i}><strong>{dateLabel(entry.date, "short")} · {entry.timing.replaceAll("_", " ")}</strong><p>Severity {entry.severity ?? "not recorded"}{entry.severity !== null ? "/10" : ""}{entry.note ? ` · ${entry.note}` : ""}</p></li>)}</ul></section>}
+      <section className="quiet-section"><h2>Sessions</h2>{!data.sessions.length ? <div className="empty-state"><p className="muted">No training has been recorded in this period.</p><Link className="button secondary" href="/">Go to Today</Link></div> : data.sessions.map((day: HistoryDay) => <section className="report-session" key={day.date}><h2>{dateLabel(day.date)}</h2>{day.date > chicagoDate() && <p className="muted small">Upcoming prescribed work</p>}{day.blocks.map((block) => <BlockEvidence key={block.id} block={block} />)}</section>)}</section>
+    </>}
+  </PageShell>;
+}
+
+function BlockEvidence({ block, onlyExercise }: { block: TrainingBlock; onlyExercise?: string }) {
+  return <section className="report-session"><div className="history-day-heading"><h2>{block.name}</h2><Status status={block.status} /></div>{!block.required && <p className="small muted">Optional block</p>}{block.startedAt && block.completedAt && <p className="small muted">Session elapsed: {clock((Date.parse(block.completedAt) - Date.parse(block.startedAt)) / 1000)}</p>}{block.replacement && <p className="notice">{block.name} replaced by {block.replacement.activityType}{block.replacement.durationSeconds ? ` · ${Math.round(block.replacement.durationSeconds / 60)} min` : ""}{block.replacement.note ? ` · ${block.replacement.note}` : ""}</p>}
+    {block.prescription.activities.filter((activity) => !onlyExercise || activity.key === onlyExercise).map((activity) => { const sets = block.actual.sets.filter((set) => set.exerciseKey === activity.key); const entry = block.actual.activities.find((entry) => entry.activityKey === activity.key); return <div className="report-exercise" key={activity.key}><h3>{activity.sets ? <Link href={`/history?exercise=${encodeURIComponent(activity.key)}`}>{activity.name}</Link> : activity.name}</h3><p className="muted">Target: {target(activity)}</p>{sets.length > 0 ? <table className="evidence-table"><caption className="sr-only">{activity.name} actual sets</caption><thead><tr><th scope="col">Set</th><th scope="col">Actual</th><th scope="col">RIR</th><th scope="col">Rest</th></tr></thead><tbody>{sets.map((set) => <tr key={set.id}><td>{set.setNumber}{!set.completedAt ? " (draft)" : ""}</td><td><strong>{loadLabel(set)}</strong><br />{set.leftReps !== null || set.rightReps !== null ? `L ${set.leftReps ?? "—"} / R ${set.rightReps ?? "—"} reps` : set.reps !== null ? `${set.reps} reps` : set.details.durationSeconds ? `${set.details.durationSeconds} sec` : "Reps not recorded"}{set.details.leftDurationSeconds || set.details.rightDurationSeconds ? <p>L {String(set.details.leftDurationSeconds ?? "—")} / R {String(set.details.rightDurationSeconds ?? "—")} sec</p> : null}{["variation", "band", "quality", "contactHeight", "note"].map((key) => set.details[key] ? <p className="muted small" key={key}>{key === "contactHeight" ? "Contact height" : key[0].toUpperCase() + key.slice(1)}: {String(set.details[key])}</p> : null)}</td><td>{set.rir ?? "Not recorded"}</td><td>{set.restSeconds === null ? "Not recorded" : `${set.restSeconds}s`}</td></tr>)}</tbody></table> : entry ? <div style={{ marginTop: 8 }}><p><Status status={entry.status} />{entry.durationSeconds !== null ? ` · ${clock(entry.durationSeconds)}` : ""}</p>{activity.type === "flexibility" && <p className="small">{String(entry.details.completedHolds ?? 0)} of 16 holds complete{entry.details.skippedHolds ? ` · ${entry.details.skippedHolds} skipped` : ""}</p>}{entry.details.effort ? <p className="small">Effort: {String(entry.details.effort)}/10</p> : null}{entry.details.severity !== undefined ? <p className="small">Knee severity: {String(entry.details.severity)}/10</p> : null}{entry.details.distance ? <p className="small">Distance: {String(entry.details.distance)} {String(entry.details.distanceUnit ?? "")}</p> : null}{entry.details.note ? <p className="small">{String(entry.details.note)}</p> : null}</div> : <p className="muted" style={{ marginTop: 6 }}>No actuals recorded.</p>}</div>; })}
+    {block.note && <p className="small">Session note: {block.note}</p>}
+  </section>;
+}
