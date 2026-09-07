@@ -27,6 +27,9 @@ export function WeekAdjustment({ schedule, disabled, onBusyChange, onSaved, relo
   const source = schedule.days.find((day) => day.date === sourceDate);
   const destination = schedule.days.find((day) => day.date === targetDate);
   const receipt = swapReceipt(schedule);
+  useEffect(() => {
+    if (!open && !pending && !disabled && message) trigger.current?.focus({ preventScroll: true });
+  }, [open, pending, disabled, message]);
 
   function beginPending() {
     if (submitting.current) return false;
@@ -43,18 +46,15 @@ export function WeekAdjustment({ schedule, disabled, onBusyChange, onSaved, relo
   async function save(input: WeekAdjustmentInput) {
     if (error || !beginPending()) return;
     setMessage("");
-    let saved = false;
     try {
       const result = await request<WeekAdjustmentResponse>("/api/week-adjustments", input);
       setSourceDate(null); setTargetDate(null); setOpen(false);
       await onSaved(result.schedule);
       setMessage(input.action === "undo" ? "Swap undone." : "Week updated.");
-      saved = true;
     } catch (reason) {
       setError(adjustmentError(reason instanceof RequestError ? reason.status : undefined));
     } finally {
       endPending();
-      if (saved) window.requestAnimationFrame(() => trigger.current?.focus({ preventScroll: true }));
     }
   }
   async function refresh() {
