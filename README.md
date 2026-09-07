@@ -1,36 +1,50 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Fitness Tracker
 
-## Getting Started
+A private, mobile-first training log that turns an approved training plan into a clear daily workout, makes actual performance fast to record, and produces structured weekly evidence for review.
 
-First, run the development server:
+It deliberately does not coach, prescribe progression, or generate plan changes.
+
+## What it does
+
+- Shows the next prescribed workout and its required, later, optional, and complete blocks
+- Records sets, reps, load, units, RIR, rest, duration, quality, substitutions, and notes
+- Supports upper/lower sessions, running, sport, skill work, classes, and daily flexibility
+- Displays prior performance alongside the current prescription
+- Includes a guided two-round flexibility timer and post-set rest timer
+- Provides history, a read-only program view, weekly review, and JSON export
+
+## Run locally
+
+Requires Node.js 20.9+ and pnpm 11.
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
+pnpm install
+pnpm db:init
 pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open [http://localhost:3000](http://localhost:3000).
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Useful checks:
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```bash
+pnpm typecheck
+pnpm lint
+pnpm test:backend
+pnpm test:e2e
+```
 
-## Learn More
+## Data and privacy
 
-To learn more about Next.js, take a look at the following resources:
+Local development uses SQLite and stores its database at `data/training-log.db`. That file is ignored by Git. Workout history, symptom notes, and performance data are private personal data and should not be committed.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Vercel + Supabase
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+The project includes an [environment template](.env.example) and a [deployment guide](docs/DEPLOYMENT.md). The current SQLite storage layer cannot persist data on Vercel; migrate it to Supabase Postgres, with authentication and row-level security, before deploying it publicly or using it for real training data.
 
-## Deploy on Vercel
+## Project documents
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- [Product design](docs/PRODUCT-DESIGN.md)
+- [UX specification](docs/UX-SPEC.md)
+- [Block 1 program](docs/PROGRAM-BLOCK-1.md)
+- [UX acceptance criteria](docs/UX-ACCEPTANCE.md)
