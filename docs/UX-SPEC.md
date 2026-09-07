@@ -22,7 +22,7 @@ The persistent navigation contains four destinations:
 - **Program** — read the current plan
 - **Review** — prepare the weekly evidence
 
-There is no dashboard and no settings destination in the first build. During an active workout, a sticky workout bar replaces the normal bottom navigation.
+There is no dashboard and no settings destination in the first build. During an active workout, the focused working screen replaces normal bottom navigation; its quiet header retains the route back to Today.
 
 ## 3. Today
 
@@ -128,17 +128,19 @@ ACTIVE SET — 390×844                 REST — same screen
 │ Reps                      │       │ Next: Incline DB          │
 │ [ − ]      10       [ + ] │       │ Set 2 of 3                │
 │ RIR (reps in reserve)      │       │                           │
-│ [ − ]       2       [ + ] │       │                           │
+│ [ − ]       —       [ + ] │       │                           │
 │                           │       │                           │
 │ [     Complete set 1    ] │       │ [     Start next set    ] │
 └───────────────────────────┘       └───────────────────────────┘
 ```
 
+The numbers and prior date in this sketch are illustrative, not a record of performed training. Generated state diagrams: [`active-workout-wireframe`](diagrams/active-workout-wireframe.svg), [`mobile-ui-wireframes`](diagrams/mobile-ui-wireframes.svg), and [`training-user-flow`](diagrams/training-user-flow.svg). Their Mermaid sources and editable scenes live beside the renders.
+
 ### Critique against the gym context
 
 The screenshot's problem is task priority: saved work, repeated target copy, and all future set forms consume the screen before the current action. Reducing gaps would preserve that problem. The revision therefore removes previous/future forms from the working surface and presents one current set. The full order remains one tap away, preserving deliberate out-of-order training without crowding the active state.
 
-A prefilled number could be mistaken for logged work, so a concise source cue says `Suggested from [date]`, `Starting reference`, `Carried from set N`, or `No baseline yet`. Only `Complete set N` creates a recorded set. Unknown loads remain blank. An explicit programming range such as +15–20 lb starts at its lower bound as an editable `Plan start`; the full range remains visible and is never labeled historical. Without historic rep actuals, the prescribed lower bound is labeled `Planned reps`. Actual RIR starts blank for every new set.
+A prefilled number could be mistaken for logged work, so a concise source cue says `Suggested from [date]`, `Plan start`, `Carried from set N`, or `No baseline yet`. Only `Complete set N` creates a recorded set. Unknown loads remain blank. An explicit programming range such as +15–20 lb starts at its lower bound as an editable `Plan start`; the full range remains visible and is never labeled historical. Without historic rep actuals, the prescribed lower bound is labeled `Planned reps`. Actual RIR starts blank for every new set.
 
 Two-minute rest is the user's explicit default timer preference, not a new training recommendation. Overtime remains visible and never starts an exercise. The next action names its purpose and shows the exact exercise/set above it, avoiding a rushed tap into the wrong movement. Large touch controls and one primary action reduce precision demands with sweaty hands. Secondary details may scroll; the common action does not require opening them.
 
@@ -165,7 +167,7 @@ Two-minute rest is the user's explicit default timer preference, not a new train
 
 ## 7. Finishing a workout
 
-Tapping `Finish workout` opens a short review, not a celebration screen.
+Tapping `Review workout` after final rest, or `Review and finish` from the details drawer, opens a short review, not a celebration screen.
 
 ```text
 Upper A · 58 min

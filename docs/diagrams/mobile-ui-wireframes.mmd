@@ -1,16 +1,22 @@
 graph LR
-    A["TODAY<br/>Mon - Week 1 - Calibration<br/>0 of 3 required blocks<br/>DO NOW: Upper A - Start<br/>LATER: Handstand<br/>LATER: Flexibility<br/>Today - History - Program - Review"]
-    B["BLOCK OVERVIEW<br/>Upper A - about 60 min<br/>Warm-up<br/>High pulls - 3 x 2-3<br/>Weighted pull-up - 3 x 3-5<br/>Bench - 3 x 4-6<br/>Rows - OHP - Rings - Accessory<br/>Start Upper A"]
-    C["ACTIVE WORKOUT<br/>Full list with one exercise open<br/>Bench - 3 x 4-6 - 1 to 2 RIR<br/>Previous 135 lb - 6/6/5<br/>Set 1: 140 lb - 6 - RIR 1 - DONE<br/>Set 2: 140 lb - blank - OPEN<br/>Compact rest tray OR Review and finish"]
-    D["FLEXIBILITY - REQUIRED DAILY<br/>Pigeon stretch - left<br/>HOLD 00:30 then PREP 00:15<br/>Hold 2 of 16 - Round 1 of 2<br/>Next: pigeon - right - auto-starts<br/>Pause / Resume - Finish early<br/>About 12 minutes"]
-    E["WEEKLY REVIEW<br/>Selected Sunday-Saturday dates<br/>Block 1 v1.0<br/>Required states - optional separate<br/>Skipped - replaced - upcoming<br/>Prescription vs actual<br/>RIR - measured rest - symptoms - notes<br/>Export week JSON"]
-    F["PROGRAM<br/>Block 1 - version 1.0<br/>Week schedule<br/>Sun Lower A or B<br/>Mon Upper A<br/>Tue Speed<br/>Wed Recovery<br/>Thu Upper B<br/>Fri Run or sport<br/>Sat Boxing plus Handstand<br/>Flexibility required every day"]
-
-    A -->|Card body: preview| B
+    A["TODAY<br/>Monday - Upper - Week 1<br/>Do now: Upper A<br/>Later: Handstand and daily Flexibility<br/>Today - History - Program - Review"]
+    B["CONCISE PREVIEW<br/>Upper A - about 60 min<br/>Ordered activities and targets<br/>Start Upper A"]
+    C["ACTIVE SET<br/>One exercise - Set 1 of 3<br/>Target reps and RIR - elapsed visible<br/>Plan start or prior actual is editable<br/>No baseline yet: load blank<br/>Load and reps +/-; actual RIR blank<br/>Complete set 1"]
+    R["REST - REPLACES ACTIVE SET<br/>Dominant 02:00 then overtime<br/>Pause / Resume - repeatable +30 sec<br/>Exact next movement and set<br/>Start next set / Start next exercise<br/>Final exercise: Review workout"]
+    G["WORKOUT DETAILS<br/>Compact secondary drawer<br/>Exercise order and recorded sets<br/>Notes - mode/unit - corrections<br/>Extra sets and early finish"]
+    D["DAILY FLEXIBILITY<br/>Two full rounds of eight holds<br/>30 sec hold - 15 sec prep between holds<br/>Next hold auto-starts<br/>Pause - Previous - Skip - End early<br/>705 sec - no final prep"]
+    E["WEEKLY REVIEW<br/>Selected Sunday-Saturday dates<br/>Prescription versus actual<br/>States and missing details stay explicit<br/>Export week JSON - no coaching"]
+    F["PROGRAM<br/>Read-only Block 1<br/>Weekly schedule and exact prescriptions<br/>Flexibility required every day"]
+    A -->|Card body| B
     A -->|Start or Continue directly| C
     B -->|Start| C
-    A -->|Start or Continue flexibility| D
-    C -->|Finish block| A
-    D -->|Finish routine| A
-    A -->|Review tab| E
-    A -->|Program tab| F
+    C -->|Complete each set| R
+    R -->|Explicit start records rest| C
+    C -. details .-> G
+    R -. details .-> G
+    G -->|Review and finish| A
+    R -->|Final review then confirm finish| A
+    A -->|Start Flexibility| D
+    D -->|Complete or Partial| A
+    A -->|Review| E
+    A -->|Program| F

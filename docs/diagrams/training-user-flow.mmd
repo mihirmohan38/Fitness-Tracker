@@ -1,18 +1,20 @@
 graph TD
-    A[Open Today] --> B[See one next action]
-    B --> C{Start or Continue block directly}
-    B --> P[Card body opens concise preview]
-    P -->|Start or Continue| C
-    C --> D[Workout with warm-up inside]
-    C --> E[Run skill or class]
-    C --> F[Daily flexibility - 2 full rounds - 12 minutes]
-    D --> G[Record actual work]
-    E --> G
-    F --> G
-    G --> H[Return to Today]
-    H --> I{Required work left}
-    I -->|Yes| B
-    I -->|No| J[Day complete]
-    J --> K[Weekly evidence and JSON]
-    K --> L[Fitness project review]
-    L --> M[Human-approved plan update]
+    A["Open Today<br/>Date - training focus - one next action"] --> B["Start or Continue directly"]
+    A -->|Card body| P["Concise preview"]
+    P --> B
+    B --> C["Workout warm-up inside block"]
+    C --> D["ACTIVE SET<br/>One set - targets - editable suggestions<br/>Plan start or No baseline yet<br/>Details remain secondary"]
+    D -->|Complete set saves actuals| R["REST<br/>02:00 - repeatable +30 sec<br/>Overtime continues until explicit action<br/>Pause excludes paused time"]
+    R --> N{"Explicit next action"}
+    N -->|Start next set| D
+    N -->|Last required set: Start next exercise, set 1| D
+    N -->|Review workout records final rest| F["Review missing details and unfinished work<br/>Confirm Complete or Partial"]
+    D -. early finish through details .-> F
+    B --> G["Run, skill, class, or daily flexibility<br/>Flexibility: two full rounds, about 12 min"]
+    F --> H["Return to Today"]
+    G -->|Record actual work| H
+    H --> I{"Required work still pending?"}
+    I -->|Yes| A
+    I -->|No| J["Day summary<br/>Complete, Partial, Skipped, Replaced stay explicit"]
+    J --> K["Weekly evidence and JSON"]
+    K --> L["Fitness project review<br/>Human-approved plan changes only"]

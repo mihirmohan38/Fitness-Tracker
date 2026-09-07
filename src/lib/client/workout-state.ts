@@ -19,7 +19,7 @@ export const loadModes: { value: LoadMode; label: string }[] = [
 export function draftFor(activity: PrescriptionActivity, set?: SetEntry): SetDraft {
   const baseline = activity.baseline;
   const suggested = baseline?.suggested;
-  const mode = set?.loadMode ?? suggested?.loadMode ?? activity.loadReference?.mode ?? (/band/.test(activity.key) ? "named_band_assistance" : /pogo|jump|bound/.test(activity.key) ? "no_load" : /pistol|ring_support|chin_up|pull_up/.test(activity.key) ? "bodyweight" : "external_weight");
+  const mode = set?.loadMode ?? suggested?.loadMode ?? activity.loadReference?.mode ?? (/band/.test(activity.key) || activity.details?.bandLabelSupported ? "named_band_assistance" : /pogo|jump|bound/.test(activity.key) ? "no_load" : /pistol|ring_support|chin_up|pull_up/.test(activity.key) ? "bodyweight" : "external_weight");
   const perSide = !!(activity.reps?.perSide || activity.details?.perSide);
   const historical = baseline?.basis === "logged_actual";
   const source = set ? "Recorded actual" : historical ? `Suggested from ${baseline?.provenance?.sourceDate ? dateLabel(baseline.provenance.sourceDate, "short") : "previous training"}` : baseline?.status === "available" ? "Plan start" : "No baseline yet";

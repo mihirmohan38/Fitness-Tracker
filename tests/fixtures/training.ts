@@ -1,8 +1,19 @@
-import { expect, type APIRequestContext, type Locator, type Page } from '@playwright/test';
+import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test';
 import type { TodayResponse, TrainingBlock } from '../../src/lib/contracts';
 
 export const monday = '2026-09-07';
 export const friday = '2026-09-11';
+
+const browserErrors = new WeakMap<Page, string[]>();
+test.beforeEach(async ({ page }) => {
+  const errors: string[] = [];
+  browserErrors.set(page, errors);
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+});
+test.afterEach(async ({ page }) => {
+  expect(browserErrors.get(page) ?? [], 'Browser console and page errors').toEqual([]);
+});
 
 export function allBlocks(day: TodayResponse): TrainingBlock[] {
   return [day.mainBlock, ...day.laterBlocks, ...day.optionalBlocks, ...day.completedBlocks]
@@ -44,6 +55,7 @@ export async function expectCoreControlVisible(locator: Locator) {
 
 export async function chooseWorkoutExercise(page: Page, name: string) {
   await page.getByRole('button', { name: 'Workout details', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Workout details', exact: true })).toBeVisible();
   await page.getByRole('button', { name: `Go to ${name}`, exact: true }).click();
 }
 

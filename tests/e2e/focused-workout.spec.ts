@@ -39,6 +39,18 @@ test('focused set and rest fit the phone; countdown extensions, overtime, and ex
   await expectCoreControlVisible(rest.getByRole('button', { name: '+30 sec', exact: true }));
   await expectCoreControlVisible(rest.getByRole('button', { name: 'Start next set', exact: true }));
   await page.screenshot({ path: '.gstack/qa-reports/screenshots/focused-after-phone-rest.png' });
+  await rest.getByRole('button', { name: 'Pause', exact: true }).click();
+  await expect(rest.getByText('Rest paused', { exact: true })).toBeVisible();
+  await expect.poll(async () => {
+    const timer = (await readBlock(request, date, 'upper_a')).actual.sets[0]?.details?.restTimer as { pausedAt?: number } | undefined;
+    return Boolean(timer?.pausedAt);
+  }).toBe(true);
+  await page.clock.fastForward(60_000);
+  await expect(rest.getByText('02:00', { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(rest.getByText('Rest paused', { exact: true })).toBeVisible();
+  await expect(rest.getByText('02:00', { exact: true })).toBeVisible();
+  await rest.getByRole('button', { name: 'Resume', exact: true }).click();
   await page.clock.fastForward(30_000);
   await expect(rest.getByText('01:30', { exact: true })).toBeVisible();
   await rest.getByRole('button', { name: '+30 sec', exact: true }).click();
@@ -89,6 +101,8 @@ test('unsupported baseline remains unknown and an unconfirmed draft never become
   await expect(form.getByLabel('Load', { exact: true })).toHaveValue('');
   await expect(form.getByLabel('Reps', { exact: true })).toHaveValue('6');
   await expect(form.getByLabel('RIR', { exact: true })).toHaveValue('');
+  await expectCoreControlVisible(form.getByRole('button', { name: 'Complete set 1', exact: true }));
+  await page.screenshot({ path: '.gstack/qa-reports/screenshots/focused-after-phone-unknown-baseline.png' });
   await form.getByLabel('Load', { exact: true }).fill('40.5');
   await form.getByLabel('Reps', { exact: true }).fill('8');
   expect((await readBlock(request, date, 'upper_b')).actual.sets).toHaveLength(0);

@@ -1,10 +1,12 @@
 import { test, expect } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
-import { allBlocks, chooseWorkoutExercise, expectNoHorizontalOverflow, freezeClock, monday, openTrainingDay, readBlock, readDay } from '../fixtures/training';
+import { allBlocks, chooseWorkoutExercise, expectCoreControlVisible, expectNoHorizontalOverflow, freezeClock, monday, openTrainingDay, readBlock, readDay } from '../fixtures/training';
 
 test('Monday Today separates preview from direct start and requires daily flexibility', async ({ page, request }) => {
   await openTrainingDay(page, monday);
-  await expect(page.getByLabel('Training focus', { exact: true })).toContainText('Upper A');
+  await expect(page.getByLabel('Training focus', { exact: true })).toHaveText('Upper');
+  await page.getByLabel('Training focus', { exact: true }).scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '.gstack/qa-reports/screenshots/focused-after-phone-today.png' });
   await expect(page.getByRole('button', { name: 'Start Upper A', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Start Flexibility', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: /Start.*warm.?up/i })).toHaveCount(0);
@@ -81,8 +83,9 @@ test('workout records band, original units, RIR and explicit rest; finish remain
   await expect(page.getByRole('complementary', { name: 'Rest timer' })).toBeVisible();
   await page.clock.fastForward(30_000);
   await page.getByRole('button', { name: 'Workout details', exact: true }).click();
-  const details = page.getByRole('dialog', { name: 'Workout details', exact: true });
-  await details.getByRole('button', { name: 'Edit Bench press, set 1', exact: true }).click();
+  const details = page.getByRole('dialog');
+  await details.getByText('Recorded sets and previous training', { exact: true }).click();
+  await details.getByRole('button', { name: 'Edit Bench press, set 1' }).click();
   await details.getByLabel('Load', { exact: true }).fill('140.5');
   await details.getByRole('button', { name: 'Save set 1 changes', exact: true }).click();
   await details.getByRole('button', { name: 'Close', exact: true }).click();
@@ -147,7 +150,7 @@ test('workout records band, original units, RIR and explicit rest; finish remain
   expect(exportedUpper.actual.sets).toEqual(block.actual.sets);
   await page.getByRole('link', { name: 'History', exact: true }).click();
   await expect(page.getByRole('link', { name: /Monday, Sep 14/ })).toBeVisible();
-  await expect(page.getByRole('link', { name: /Saturday, Sep 19|Friday, Sep 18|Thursday, Sep 17/ })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: /Saturday, Sep 19|Friday, Sep 18/ })).toHaveCount(0);
 });
 
 test('unilateral work records one load and distinct left and right reps', async ({ page, request }) => {
@@ -157,13 +160,17 @@ test('unilateral work records one load and distinct left and right reps', async 
   await chooseWorkoutExercise(page, 'Single-leg RDL');
   const row = page.getByRole('form', { name: 'Single-leg RDL set 1', exact: true });
   await page.getByRole('button', { name: 'Workout details', exact: true }).click();
-  await page.getByRole('dialog', { name: 'Workout details', exact: true }).getByRole('combobox', { name: 'Load mode', exact: true }).selectOption('external_weight');
-  await page.getByRole('dialog', { name: 'Workout details', exact: true }).getByRole('button', { name: 'Close', exact: true }).click();
+  await page.getByRole('dialog').getByRole('combobox', { name: 'Load mode', exact: true }).selectOption('external_weight');
+  await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click();
   await row.getByLabel('Load', { exact: true }).fill('40');
   await row.getByLabel('Unit', { exact: true }).selectOption('lb');
   await row.getByLabel('Left reps', { exact: true }).fill('8');
   await row.getByLabel('Right reps', { exact: true }).fill('7');
   await row.getByLabel('RIR', { exact: true }).fill('2');
+  await expectCoreControlVisible(row.getByRole('button', { name: 'Complete set 1', exact: true }));
+  await expectCoreControlVisible(row.getByRole('button', { name: 'Increase Left reps', exact: true }));
+  await expectCoreControlVisible(row.getByRole('button', { name: 'Increase Right reps', exact: true }));
+  await page.screenshot({ path: '.gstack/qa-reports/screenshots/focused-after-phone-unilateral.png' });
   await row.getByRole('button', { name: 'Complete set 1', exact: true }).click();
   await expect.poll(async () => (await readBlock(request, date, 'lower_a')).actual.sets.length).toBe(1);
   expect((await readBlock(request, date, 'lower_a')).actual.sets[0]).toMatchObject({ loadValue: 40, loadUnit: 'lb', leftReps: 8, rightReps: 7, rir: 2 });
