@@ -1,16 +1,15 @@
-/** Selects durable Postgres on hosted runtimes and preserves SQLite locally. */
-import { withProductionDatabase } from "./production-adapter";
+/** Selects SQLite locally and the direct Postgres repository on hosted runtimes. */
 import * as local from "./training-data";
+import * as productionData from "./production-data";
 
 const production = () => Boolean(process.env.DATABASE_URL);
-const run = <T>(fn: (db?: Parameters<typeof local.getToday>[1]) => T): Promise<T> => production() ? withProductionDatabase((db) => fn(db)) : Promise.resolve(fn());
 
-export const getToday = (date: string) => run((db) => local.getToday(date, db));
-export const getBlock = (id: string) => run((db) => local.getBlock(id, db));
-export const mutateBlock = (id: string, input: Parameters<typeof local.mutateBlock>[1]) => run((db) => local.mutateBlock(id, input, db));
-export const writeSet = (input: Parameters<typeof local.writeSet>[0]) => run((db) => local.writeSet(input, db));
-export const writeActivity = (input: Parameters<typeof local.writeActivity>[0]) => run((db) => local.writeActivity(input, db));
-export const getHistory = (input?: Parameters<typeof local.getHistory>[0]) => run((db) => local.getHistory(input, db));
-export const getWeeklyReport = (from: string, to: string) => run((db) => local.getWeeklyReport(from, to, db));
-export const getProgram = () => run((db) => local.getProgram(db));
-export const getExport = () => run((db) => local.getExport(db));
+export const getToday = (date: string) => production() ? productionData.getToday(date) : Promise.resolve(local.getToday(date));
+export const getBlock = (id: string) => production() ? productionData.getBlock(id) : Promise.resolve(local.getBlock(id));
+export const mutateBlock = (id: string, input: Parameters<typeof local.mutateBlock>[1]) => production() ? productionData.mutateBlock(id, input) : Promise.resolve(local.mutateBlock(id, input));
+export const writeSet = (input: Parameters<typeof local.writeSet>[0]) => production() ? productionData.writeSet(input) : Promise.resolve(local.writeSet(input));
+export const writeActivity = (input: Parameters<typeof local.writeActivity>[0]) => production() ? productionData.writeActivity(input) : Promise.resolve(local.writeActivity(input));
+export const getHistory = (input?: Parameters<typeof local.getHistory>[0]) => production() ? productionData.getHistory(input) : Promise.resolve(local.getHistory(input));
+export const getWeeklyReport = (from: string, to: string) => production() ? productionData.getWeeklyReport(from, to) : Promise.resolve(local.getWeeklyReport(from, to));
+export const getProgram = () => production() ? productionData.getProgram() : Promise.resolve(local.getProgram());
+export const getExport = () => production() ? productionData.getExport() : Promise.resolve(local.getExport());
