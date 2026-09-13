@@ -12,7 +12,6 @@
 
 # testing
 /coverage
-/tests/e2e/results/
 
 # next.js
 /.next/
@@ -46,7 +45,3 @@ next-env.d.ts
 /data/*.db
 /data/*.db-*
 .gstack/
-
-# Isolated browser-test build output
-/.next-e2e/
-/.next-e2e-production/

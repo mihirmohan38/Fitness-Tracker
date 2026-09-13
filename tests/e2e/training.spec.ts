@@ -94,8 +94,7 @@ test('workout records band, original units, RIR and explicit rest; finish remain
   await expect.poll(async () => (await readBlock(request, date, 'upper_a')).actual.sets.find(set => set.exerciseKey === 'bench_press' && set.setNumber === 1)?.restSeconds).toBe(60);
 
   const second = page.getByRole('form', { name: 'Bench press set 2', exact: true });
-  // Same-number history intentionally outranks an inter-set carry.
-  await expect(second.getByLabel('Load', { exact: true })).toHaveValue('140');
+  await expect(second.getByLabel('Load', { exact: true })).toHaveValue('140.5');
   await expect(second.getByLabel('Reps', { exact: true })).toHaveValue('6');
   await expect(second.getByLabel('RIR', { exact: true })).toHaveValue('');
   await second.getByRole('group', { name: 'Load unit', exact: true }).getByRole('button', { name: 'kg', exact: true }).click();

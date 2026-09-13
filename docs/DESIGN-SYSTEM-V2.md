@@ -95,16 +95,12 @@ The rail makes the day’s ordered work visible without turning blocks into gene
 - One exercise and one set are visible at a time.
 - The exercise name is the screen’s only serif focal point.
 - Prescription and source cue remain factual and close to the values.
-- When exercise memory exists, a compact ruled evidence region directly below the prescription replaces the one-line source cue. It may show the prior workout's full set pattern and one factual record line; it is never a dashboard card or a prescription.
-- Up to four prior sets may use a compact grid. Five or more sets and long named-band values use rows so the screen never scrolls horizontally.
-- `Technique` and an optional external `Watch` link form one quiet, collapsed utility row. Cues expand inline and never introduce another filled action.
 - Load, reps, and RIR use three identical stepped controls: decrement, large editable value, increment.
 - `Complete set N` is the only filled primary action. It stays in a stable lower-screen location.
 
 ### Rest state
 
 - The saved-set confirmation appears first, in plain words.
-- The saved-set confirmation may include a quiet `Edit` action. Editing uses the same entry controls while the timestamp-based rest timer continues, then returns to Rest.
 - `Rest.` is the sole serif heading; the countdown is the sole oversized element.
 - `Pause` and `+30 sec` are equal secondary outlined controls.
 - The next exercise and exact set are visible above one primary `Start next set` action.
@@ -115,12 +111,6 @@ The rail makes the day’s ordered work visible without turning blocks into gene
 - Four durable destinations: Today, History, Program, Review.
 - Use compact text-first navigation on phone; selected destination has an underline, not a filled tile.
 - Hide normal navigation during a focused workout, while retaining a clear back route.
-
-### Workout details
-
-- The progress segments remain passive; `Workout details` is the explicit entry point for exercise navigation and session-only changes.
-- Each exercise row separates its primary navigation target from a trailing `More` action. Do not nest buttons or hide edit behavior in the progress bar.
-- Add, change, edit, reorder, and skip controls are secondary actions inside the details sheet and never compete with the active set's primary action.
 
 ## 5. Screen contracts
 

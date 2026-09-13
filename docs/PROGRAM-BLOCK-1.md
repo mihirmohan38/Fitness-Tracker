@@ -22,26 +22,24 @@ Flexibility is a required, independent block on all seven days. Completing stren
 
 ## Sunday — Lower A
 
-1. Generic warm-up timer
-2. Pogos — 3 × 10–15 seconds
-3. Countermovement jump or box jump — 4 × 3
-4. Back squat — 4 × 4–6 at about 2 RIR; calibration reference 135 lb
-5. Single-leg RDL — 3 × 6–8 per leg at about 2 RIR
-6. ATG split squat or Bulgarian split squat — 2–3 × 6–10 per leg
-7. Seated or lying leg curl — 2 × 8–12
-8. Bent-knee or seated calf raise — 2 × 10–15
-9. Farmer carry — 3 × 30–45 seconds
+1. Pogos — 3 × 10–15 seconds
+2. Countermovement jump or box jump — 4 × 3
+3. Back squat — 4 × 4–6 at about 2 RIR; calibration reference 135 lb
+4. Single-leg RDL — 3 × 6–8 per leg at about 2 RIR
+5. ATG split squat or Bulgarian split squat — 2–3 × 6–10 per leg
+6. Seated or lying leg curl — 2 × 8–12
+7. Bent-knee or seated calf raise — 2 × 10–15
+8. Farmer carry — 3 × 30–45 seconds
 
 ## Sunday — Lower B
 
-1. Generic warm-up timer
-2. Broad jump — 4 × 2–3; distance optional, clean landing more important
-3. Lateral bound — 3 × 3 per side
-4. RDL — 4 × 5–7 at about 2 RIR
-5. Pistol squat — 3 quality sets per leg
-6. Front squat or deep goblet squat — 2–3 × 6–8
-7. Standing calf raise — 2–3 × 8–15
-8. Suitcase carry — 3 × 30–45 seconds per side
+1. Broad jump — 4 × 2–3; distance optional, clean landing more important
+2. Lateral bound — 3 × 3 per side
+3. RDL — 4 × 5–7 at about 2 RIR
+4. Pistol squat — 3 quality sets per leg
+5. Front squat or deep goblet squat — 2–3 × 6–8
+6. Standing calf raise — 2–3 × 8–15
+7. Suitcase carry — 3 × 30–45 seconds per side
 
 ## Monday — Upper A
 

@@ -10,8 +10,6 @@ test("API reads Today, starts a block, saves a set, and records rest explicitly"
   const directory = mkdtempSync(join(tmpdir(), "training-log-api-"));
   process.env.TRAINING_LOG_DB_PATH = join(directory, "test.db");
   process.env.TRAINING_LOG_TEST_TODAY = "2026-09-07";
-  const { initializeDatabase } = await import("@/db/init");
-  initializeDatabase();
   const { GET: getToday } = await import("@/app/api/today/route");
   const response = await getToday(new NextRequest("http://localhost/api/today?date=2026-09-07"));
   assert.equal(response.status, 200);

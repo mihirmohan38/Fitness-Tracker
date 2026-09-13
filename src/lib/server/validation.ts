@@ -3,40 +3,6 @@ import { z } from "zod";
 const details = z.record(z.string(), z.unknown()).optional();
 const status = z.enum(["not_started", "in_progress", "complete", "partial", "skipped", "replaced"]);
 
-const targetRange = (minimum: number, maximum: number, integer = true) => z.object({
-  min: integer ? z.number().int().min(minimum).max(maximum) : z.number().min(minimum).max(maximum),
-  max: integer ? z.number().int().min(minimum).max(maximum) : z.number().min(minimum).max(maximum),
-}).refine((range) => range.min <= range.max, "Minimum must not exceed maximum.");
-export const exerciseGuidanceSchema = z.object({
-  cues: z.array(z.string().trim().min(1).max(200)).max(3),
-  video: z.object({
-    title: z.string().trim().min(1).max(200),
-    source: z.string().trim().min(1).max(100),
-    url: z.url().refine((value) => { try { const url = new URL(value); return url.protocol === "https:" && ["youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"].includes(url.hostname) && !url.username && !url.password; } catch { return false; } }, "Video must use an HTTPS YouTube URL."),
-    startSeconds: z.number().int().nonnegative().max(86_400).optional(),
-  }).optional(),
-});
-export const editableTargetSchema = z.object({
-  sets: targetRange(1, 10).optional(),
-  reps: targetRange(1, 100).safeExtend({ perSide: z.boolean().optional() }).optional(),
-  rir: targetRange(0, 10, false).optional(),
-  restSeconds: z.number().int().min(0).max(900).optional(),
-}).strict();
-const slotId = z.string().trim().min(1).max(160);
-const exerciseKey = z.string().trim().min(1).max(120);
-const reason = z.string().trim().max(500).optional();
-export const sessionPrescriptionSchema = z.object({
-  expectedRevision: z.number().int().nonnegative(),
-  operation: z.discriminatedUnion("type", [
-    z.object({ type: z.literal("replace"), slotId, exerciseKey, prescription: editableTargetSchema, reason }).strict(),
-    z.object({ type: z.literal("add"), afterSlotId: slotId.optional(), exerciseKey, prescription: editableTargetSchema }).strict(),
-    z.object({ type: z.literal("update"), slotId, prescription: editableTargetSchema }).strict(),
-    z.object({ type: z.literal("reorder"), orderedSlotIds: z.array(slotId).min(1).max(60) }).strict(),
-    z.object({ type: z.literal("skip"), slotId, reason }).strict(),
-    z.object({ type: z.literal("remove_added"), slotId }).strict(),
-  ]),
-}).strict();
-
 export const blockMutationSchema = z.object({
   action: z.enum(["start", "complete", "partial", "skip", "replace"]),
   note: z.string().max(2_000).optional(),

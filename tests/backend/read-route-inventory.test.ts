@@ -10,13 +10,13 @@ const apiRoot = path.join(process.cwd(), "src", "app", "api");
  * added or removed, update this list and its PostgreSQL contract together.
  */
 const registeredGetRoutes = {
-  "src/app/api/blocks/[id]/route.ts": "enforced",
+  "src/app/api/blocks/[id]/route.ts": "open-known-debt",
   "src/app/api/export/route.ts": "enforced",
   "src/app/api/history/route.ts": "enforced",
-  "src/app/api/program/route.ts": "enforced",
+  "src/app/api/program/route.ts": "open-known-debt",
   "src/app/api/reports/weekly/route.ts": "enforced",
   "src/app/api/today/route.ts": "enforced",
-  "src/app/api/week-adjustments/route.ts": "enforced",
+  "src/app/api/week-adjustments/route.ts": "open-known-debt",
 } as const satisfies Record<string, "enforced" | "open-known-debt">;
 
 function routeFiles(directory: string): string[] {

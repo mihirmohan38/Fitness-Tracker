@@ -26,9 +26,10 @@ server-only; a later browser-side Supabase client would require public values.
 
 ## Applying the Supabase schema
 
-The production schema is source controlled as ordered SQL files under
-`supabase/migrations/`. It mirrors the SQLite tables and constraints and uses
-append-only migrations for later schema changes.
+The production schema is source controlled at
+`supabase/migrations/20260907110000_initial_training_log.sql`. It mirrors the
+SQLite tables and constraints (`programs`, `days`, `blocks`, `sets`, and
+`activities`) with Postgres types.
 
 For a one-time application, open **Supabase → SQL Editor**, paste that file,
 and run it. To apply it from a trusted local terminal instead, set `DIRECT_URL`
@@ -37,17 +38,6 @@ in `.env.local` and run:
 ```bash
 pnpm db:migrate:production
 ```
-
-Schema migration and program publication are separate operations. After the
-schema is current, publish the canonical immutable program version atomically:
-
-```bash
-pnpm db:publish:production
-```
-
-Publication inserts a new program id, verifies that an existing row with that
-id has not been changed, deactivates older versions, and activates the new
-version in one transaction. It never rewrites a published prescription.
 
 Use `DIRECT_URL` only for this command. Do not put it in browser code or expose
 it as a public Vercel variable. For a team/CI workflow, install the Supabase

@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
 import { ZodError } from "zod";
-import { PrescriptionValidationError, WorkoutConflictError } from "./session-prescription";
 
 export class StaleWeekError extends Error {
   constructor() {
@@ -42,8 +41,6 @@ function operationalStatus(error: Error): { status: number; code: string; messag
 }
 
 export function apiError(error: unknown): NextResponse {
-  if (error instanceof WorkoutConflictError) return NextResponse.json({ error: { code: error.code, message: error.message, ...(error.slotId ? { slotId: error.slotId } : {}) } }, { status: 409 });
-  if (error instanceof PrescriptionValidationError) return NextResponse.json({ error: { code: "INVALID_PRESCRIPTION", message: error.message } }, { status: 400 });
   if (error instanceof ZodError) {
     return NextResponse.json({ error: { code: "INVALID_INPUT", message: "Request input is invalid.", issues: error.issues } }, { status: 400 });
   }

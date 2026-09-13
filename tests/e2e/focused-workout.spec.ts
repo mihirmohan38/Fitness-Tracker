@@ -97,7 +97,7 @@ test('unsupported baseline remains unknown and an unconfirmed draft never become
   await page.getByRole('button', { name: 'Start Upper B', exact: true }).click();
   await chooseWorkoutExercise(page, 'Incline dumbbell press');
   const form = page.getByRole('form', { name: 'Incline dumbbell press set 1', exact: true });
-  await expect(page.getByText('No previous exposure recorded.', { exact: true })).toBeVisible();
+  await expect(page.getByText('No baseline yet', { exact: true })).toBeVisible();
   await expect(form.getByLabel('Load', { exact: true })).toHaveValue('');
   await expect(form.getByLabel('Reps', { exact: true })).toHaveValue('6');
   await expect(form.getByLabel('RIR', { exact: true })).toHaveValue('');
@@ -119,7 +119,8 @@ test('plan ranges are honest drafts, and final-exercise rest opens review withou
   await expect(weighted.getByLabel('Load', { exact: true })).toHaveValue('15');
   await expect(weighted.getByLabel('Reps', { exact: true })).toHaveValue('3');
   await expect(weighted.getByLabel('RIR', { exact: true })).toHaveValue('');
-  await expect(page.getByText('No previous exposure recorded.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Plan start', { exact: true })).toBeVisible();
+  await expect(page.getByText(/15.*20.*lb/).first()).toBeVisible();
   expect((await readBlock(request, date, 'upper_a')).actual.sets).toHaveLength(0);
   const accessoryName = (await readBlock(request, date, 'upper_a')).prescription.activities.at(-1)!.name;
   await chooseWorkoutExercise(page, accessoryName);
@@ -167,7 +168,7 @@ test('desktop prior actual suggestion preserves units and reps but never copies 
   await expect(current.getByRole('group', { name: 'Load unit', exact: true }).getByRole('button', { name: 'kg', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(current.getByLabel('Reps', { exact: true })).toHaveValue('9');
   await expect(current.getByLabel('RIR', { exact: true })).toHaveValue('');
-  await expect(page.locator('.memory-heading')).toBeVisible();
+  await expect(page.getByText(/Suggested from/)).toBeVisible();
   expect((await readBlock(request, '2026-09-17', 'upper_b')).actual.sets).toHaveLength(0);
   await expectCoreControlVisible(current.getByRole('button', { name: 'Complete set 1', exact: true }));
   await page.screenshot({ path: '.gstack/qa-reports/screenshots/focused-after-desktop-ready.png' });

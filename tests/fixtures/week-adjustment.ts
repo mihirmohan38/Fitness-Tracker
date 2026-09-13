@@ -29,23 +29,9 @@ export const test = base.extend<{ isolatedOrigin: string; consoleEvidence: void 
     const port = address.port;
     await new Promise<void>((resolve, reject) => reservation.close(error => error ? reject(error) : resolve()));
     const origin = `http://127.0.0.1:${port}`;
-    const databasePath = path.join(directory, 'acceptance.db');
-    const isolatedEnvironment = { ...process.env, DATABASE_URL: '', TRAINING_LOG_DB_PATH: databasePath, TRAINING_LOG_TEST_TODAY: '2026-09-07' };
-    const initializer = spawn(process.execPath, ['--import', 'tsx', path.resolve('src/db/init.ts')], {
-      cwd: process.cwd(),
-      env: isolatedEnvironment,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    let initializationOutput = '';
-    initializer.stdout.on('data', data => { initializationOutput += data.toString(); });
-    initializer.stderr.on('data', data => { initializationOutput += data.toString(); });
-    await new Promise<void>((resolve, reject) => {
-      initializer.once('error', reject);
-      initializer.once('exit', code => code === 0 ? resolve() : reject(new Error(`Database initialization failed (${code}): ${initializationOutput}`)));
-    });
     const child = spawn(process.execPath, [path.resolve('node_modules/next/dist/bin/next'), 'start', '--hostname', '127.0.0.1', '--port', String(port)], {
       cwd: process.cwd(),
-      env: isolatedEnvironment,
+      env: { ...process.env, DATABASE_URL: '', TRAINING_LOG_DB_PATH: path.join(directory, 'acceptance.db'), TRAINING_LOG_TEST_TODAY: '2026-09-07' },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let output = '';

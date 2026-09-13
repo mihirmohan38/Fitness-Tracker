@@ -27,12 +27,6 @@
 
 .historyBlock > div { min-width: 0; }
 
-.historyProvenance {
-  color: var(--ink-muted);
-  font-size: .8125rem;
-  line-height: 1.45;
-}
-
 .sectionLabel {
   margin: 34px 0 12px;
   padding-bottom: 10px;
@@ -63,15 +57,7 @@
 
 .range input { font-family: var(--font-data); font-variant-numeric: tabular-nums; }
 
-.exportActions { margin-bottom: 8px; }
-
-.exportNote {
-  max-width: 62ch;
-  margin-bottom: 24px;
-  color: var(--ink-muted);
-  font-size: .8125rem;
-  line-height: 1.45;
-}
+.exportActions { margin-bottom: 24px; }
 
 .summary {
   display: grid;
@@ -95,34 +81,10 @@
 
 .session > h2 { margin-bottom: 5px; }
 
-.provenanceList {
-  margin-top: 14px;
-  padding: 10px 0;
-  border-top: 1px solid var(--line);
-  border-bottom: 1px solid var(--line);
-  color: var(--ink-muted);
-  font-size: .875rem;
-  line-height: 1.5;
-}
-
-.provenanceList p + p { margin-top: 3px; }
-
 .exercise { padding: 18px 0; }
 .exercise + .exercise { border-top: 1px solid var(--line); }
 .exercise h3 { font-size: 1rem; }
 .exercise h3 a { text-underline-offset: 3px; }
-
-.originalExercise { border-left: 1px solid var(--line-strong); padding-left: 12px; }
-
-.activityContext {
-  margin-top: 4px;
-  color: var(--ink-muted);
-  font-size: .75rem;
-  font-weight: 650;
-  letter-spacing: .035em;
-  line-height: 1.45;
-  text-transform: uppercase;
-}
 
 .table {
   width: 100%;
