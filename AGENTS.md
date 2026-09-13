@@ -17,3 +17,22 @@ accessibility. Do not introduce an alternate visual language, rounded
 dashboard-card patterns, color-led status treatment, or new UI primitives that
 conflict with it. If a proposed interface needs a new pattern, extend that
 document as part of the change before implementing the pattern.
+
+## Data-access invariants
+
+Read [`docs/DATA-ACCESS-CONTRACTS.md`](docs/DATA-ACCESS-CONTRACTS.md) before
+changing an API GET route or either persistence implementation.
+
+- GET routes and repository read methods must not create, reconcile, seed, or
+  otherwise mutate durable state. Put seeding in migrations and materialize
+  records only from explicit mutations.
+- PostgreSQL read query counts must remain bounded as the number of returned
+  days, blocks, sets, or activities grows. Never call a database-backed helper
+  per item from a collection loop, `map`, or mapped `Promise.all`; concurrency
+  does not remove query fan-out. A fixed, small set of independent queries may
+  run concurrently.
+- Register every GET route in
+  `tests/backend/read-route-inventory.test.ts` and give it a PostgreSQL query
+  budget, cardinality check, and no-write assertion.
+- SQLite behavior tests do not validate hosted PostgreSQL query behavior. Run
+  `pnpm test:postgres` for server or persistence changes.

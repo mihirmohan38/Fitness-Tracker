@@ -28,6 +28,24 @@ describe("Block 1 data and evidence contracts", () => {
     assert.equal(today.progress.requiredTotal, 3);
   });
 
+  test("Today stays read-only until the first explicit workout action", () => {
+    const snapshot = () => db.$client.prepare(`
+      select
+        (select count(*) from days) as days,
+        (select count(*) from blocks) as blocks,
+        (select count(*) from week_adjustments) as weekAdjustments
+    `).get();
+    const before = snapshot();
+    const today = getToday("2026-09-07", db);
+
+    assert.deepEqual(snapshot(), before);
+    assert.equal(today.mainBlock?.id, "2026-09-07_upper_a");
+
+    mutateBlock(today.mainBlock!.id, { action: "start" }, db);
+    assert.notDeepEqual(snapshot(), before);
+    assert.equal(getToday("2026-09-07", db).mainBlock?.status, "in_progress");
+  });
+
   test("delivers only evidence-backed first-workout baselines without recording actual sets", () => {
     const monday = getToday("2026-09-07", db);
     const activities = monday.mainBlock!.prescription.activities;

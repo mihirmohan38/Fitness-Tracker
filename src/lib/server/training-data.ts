@@ -1,5 +1,3 @@
-import { randomUUID } from "node:crypto";
-
 import { and, asc, desc, eq, gte, lt, lte, sql } from "drizzle-orm";
 
 import { blockOneMovementPolicy, blockOnePlan, lowerABlock, lowerBBlock, type BlockOnePlan, type PlanBlock } from "@/data/block-1";
@@ -74,6 +72,14 @@ function parseJson<T>(value: string | null, fallback: T): T {
   } catch {
     return fallback;
   }
+}
+
+const virtualBlockId = (date: string, blockKey: string): string => `${date}_${blockKey}`;
+function virtualBlockReference(id: string): { date: string; blockKey: string } | null {
+  const match = /^(\d{4}-\d{2}-\d{2})_(.+)$/.exec(id);
+  if (!match) return null;
+  assertIsoDate(match[1]);
+  return { date: match[1], blockKey: match[2] };
 }
 
 function dayName(date: string): string {
@@ -157,7 +163,7 @@ function reconcileDay(db: TrainingDatabase, plan: BlockOnePlan, date: string, ma
     const existing = db.select().from(blocks).where(and(eq(blocks.dayId, id), eq(blocks.blockKey, item.block.key))).get();
     if (existing) continue;
     db.insert(blocks).values({
-      id: item.role === "movable_bundle" ? `block_${randomUUID()}` : `${date}_${item.block.key}`,
+      id: virtualBlockId(date, item.block.key),
       dayId: id,
       blockKey: item.block.key,
       status: "not_started",
@@ -346,10 +352,35 @@ function allBlocksForDate(db: TrainingDatabase, plan: BlockOnePlan, date: string
   return rows.map((r) => hydrateBlock(db, plan, date, r.block)).sort((a, b) => order.indexOf(a.blockKey) - order.indexOf(b.blockKey));
 }
 
+function projectedBlocksForDate(db: TrainingDatabase, plan: BlockOnePlan, date: string): TrainingBlock[] {
+  const resolved = resolvedPlan(db, plan, date);
+  const existing = new Map(
+    db.select({ block: blocks })
+      .from(blocks)
+      .innerJoin(days, eq(days.id, blocks.dayId))
+      .where(eq(days.date, date))
+      .all()
+      .map(({ block }) => [block.blockKey, block]),
+  );
+  return resolved.map((item) => hydrateBlock(db, plan, date, existing.get(item.block.key) ?? {
+    id: virtualBlockId(date, item.block.key),
+    dayId: `day_${date}`,
+    blockKey: item.block.key,
+    status: "not_started",
+    replacement: null,
+    startedAt: null,
+    completedAt: null,
+    note: null,
+  }));
+}
+
 export function getToday(date: string, suppliedDb?: TrainingDatabase): TodayResponse {
   const db = readyDb(suppliedDb);
-  const ensured = ensureDay(db, date);
-  const hydrated = allBlocksForDate(db, ensured.plan, date);
+  assertDate(date);
+  const plan = activePlan(db);
+  const offset = daysBetween(plan.startsOn, date);
+  if (offset < 0 || offset >= plan.totalWeeks * 7) throw new Error("Date is outside the active Block 1 range.");
+  const hydrated = projectedBlocksForDate(db, plan, date);
   const completedBlocks = hydrated.filter((block) => terminalStatuses.has(block.status));
   const open = hydrated.filter((block) => !terminalStatuses.has(block.status));
   const active = open.find((block) => block.status === "in_progress");
@@ -357,9 +388,9 @@ export function getToday(date: string, suppliedDb?: TrainingDatabase): TodayResp
   const required = hydrated.filter((block) => block.required);
   return {
     date,
-    dayId: ensured.id,
+    dayId: `day_${date}`,
     dayName: dayName(date),
-    program: programSummary(ensured.plan, date),
+    program: programSummary(plan, date),
     progress: {
       requiredCompleted: required.filter((block) => block.status === "complete" || block.status === "replaced").length,
       requiredTotal: required.length,
@@ -368,7 +399,7 @@ export function getToday(date: string, suppliedDb?: TrainingDatabase): TodayResp
     laterBlocks: open.filter((block) => block.id !== nextMain?.id && block.category !== "optional"),
     optionalBlocks: open.filter((block) => block.id !== nextMain?.id && block.category === "optional"),
     completedBlocks,
-    weekSchedule: getWeekSchedule(weekStartForDate(ensured.plan, date), db),
+    weekSchedule: getWeekSchedule(weekStartForDate(plan, date), db),
   };
 }
 
@@ -560,11 +591,34 @@ export function adjustWeek(
   return { schedule: getWeekSchedule(input.weekStart, db, today), changedDates };
 }
 
+function materializeBlockForMutation(db: TrainingDatabase, blockId: string): { block: BlockRow; date: string } {
+  const existing = db.select({ block: blocks, date: days.date })
+    .from(blocks)
+    .innerJoin(days, eq(days.id, blocks.dayId))
+    .where(eq(blocks.id, blockId))
+    .get();
+  if (existing) return existing;
+  const reference = virtualBlockReference(blockId);
+  if (!reference) throw new Error("Block not found.");
+  const plan = activePlan(db);
+  const offset = daysBetween(plan.startsOn, reference.date);
+  if (offset < 0 || offset >= plan.totalWeeks * 7) throw new Error("Block not found.");
+  const resolved = resolvedPlan(db, plan, reference.date);
+  if (!resolved.some((item) => item.block.key === reference.blockKey)) throw new Error("Block not found.");
+  ensureDayInside(db, reference.date);
+  const materialized = db.select({ block: blocks, date: days.date })
+    .from(blocks)
+    .innerJoin(days, eq(days.id, blocks.dayId))
+    .where(eq(blocks.id, blockId))
+    .get();
+  if (!materialized) throw new Error("Block not found.");
+  return materialized;
+}
+
 export function mutateBlock(blockId: string, input: BlockMutationInput, suppliedDb?: TrainingDatabase): TodayResponse {
   const db = readyDb(suppliedDb);
   const date = db.$client.transaction(() => {
-    const found = db.select({ block: blocks, date: days.date }).from(blocks).innerJoin(days, eq(days.id, blocks.dayId)).where(eq(blocks.id, blockId)).get();
-    if (!found) throw new Error("Block not found.");
+    const found = materializeBlockForMutation(db, blockId);
     if (input.action === "replace" && !input.replacement?.activityType) throw new Error("A replacement activity type is required.");
     const now = new Date().toISOString();
     const status: BlockStatus = input.action === "start"
@@ -607,6 +661,7 @@ export function writeSet(input: SetWriteInput, suppliedDb?: TrainingDatabase): S
   const setNumber = input.setNumber ?? existing?.setNumber;
   const loadMode = input.loadMode ?? existing?.loadMode as SetEntry["loadMode"] | undefined;
   if (!blockId || !exerciseKey || !setNumber || !loadMode) throw new Error("New sets require blockId, exerciseKey, setNumber, and loadMode.");
+  materializeBlockForMutation(db, blockId);
   if (input.blockId && existing && existing.blockId !== input.blockId) throw new Error("Set not found in this block.");
   const prescription = planActivityForBlock(db, blockId, exerciseKey);
   if (!prescription || !["exercise", "skill"].includes(prescription.type)) throw new Error("Exercise is not prescribed in this block.");
@@ -653,6 +708,7 @@ export function writeSet(input: SetWriteInput, suppliedDb?: TrainingDatabase): S
 export function writeActivity(input: ActivityWriteInput, suppliedDb?: TrainingDatabase): ActivityWriteResponse {
   const db = readyDb(suppliedDb);
   const saved = db.$client.transaction(() => {
+  materializeBlockForMutation(db, input.blockId);
   if (!planActivityForBlock(db, input.blockId, input.activityKey)) throw new Error("Activity is not prescribed in this block.");
   const completedAt = input.completed === true || input.status === "complete" ? new Date().toISOString() : input.completed === false ? null : undefined;
   const values = {
