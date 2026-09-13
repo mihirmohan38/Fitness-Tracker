@@ -1,4 +1,4 @@
-import type { JsonValue, LoadMode, PrescriptionActivity, SetEntry, TrainingBlock } from "@/lib/contracts";
+import type { ActivityEntry, ExerciseMemory, JsonValue, LoadMode, PrescriptionActivity, SessionActivitySlot, SetEntry, TrainingBlock } from "@/lib/contracts";
 import { dateLabel } from "@/lib/client/format";
 
 export type SetDraft = {
@@ -32,6 +32,17 @@ export const loadModes: { value: LoadMode; label: string }[] = [
   { value: "added_weight", label: "Added weight" }, { value: "machine_assistance", label: "Machine assistance" },
   { value: "named_band_assistance", label: "Named band assistance" }, { value: "no_load", label: "No load" },
 ];
+export function additionalSetTarget(activity: PrescriptionActivity) {
+  return { min: (activity.sets?.min ?? 1) + 1, max: (activity.sets?.max ?? 1) + 1 };
+}
+export function slotHasEvidence(block: TrainingBlock, slot: SessionActivitySlot): boolean {
+  const keys = new Set([
+    slot.effective.key,
+    slot.original?.key,
+    ...(block.sessionPrescription?.changes.filter((change) => change.slotId === slot.slotId).map((change) => change.previousActivity?.key) ?? []),
+  ].filter((key): key is string => Boolean(key)));
+  return block.actual.sets.some((set) => keys.has(set.exerciseKey)) || block.actual.activities.some((activity) => keys.has(activity.activityKey));
+}
 export function draftFor(activity: PrescriptionActivity, set?: SetEntry): SetDraft {
   const baseline = activity.baseline;
   const suggested = baseline?.suggested;
@@ -41,7 +52,7 @@ export function draftFor(activity: PrescriptionActivity, set?: SetEntry): SetDra
   const source = set ? "Recorded actual" : historical ? `Suggested from ${baseline?.provenance?.sourceDate ? dateLabel(baseline.provenance.sourceDate, "short") : "previous training"}` : baseline?.status === "available" ? "Plan start" : "No baseline yet";
   return {
     id: set?.id, loadMode: mode,
-    load: str(set ? set.loadValue : suggested?.loadValue ?? suggested?.loadValueRange?.min ?? null),
+    load: str(set ? set.loadValue : suggested?.loadValue ?? suggested?.loadValueRange?.min ?? activity.loadReference?.value ?? null),
     unit: set?.loadUnit ?? suggested?.loadUnit ?? activity.loadReference?.unit ?? "lb",
     band: set?.bandLabel ?? suggested?.bandLabel ?? "",
     reps: str(set ? set.reps : suggested?.reps ?? (perSide ? null : activity.reps?.min)),
@@ -54,16 +65,31 @@ export function draftFor(activity: PrescriptionActivity, set?: SetEntry): SetDra
   };
 }
 export function carryDraft(previous: SetDraft, number: number): SetDraft {
-  return { ...previous, id: undefined, rir: "", done: false, touched: false, note: "", quality: "", contactHeight: "", distance: "", source: `Carried from set ${number}`, repSource: "Previous set reps" };
+  return { ...previous, id: undefined, rir: "", done: false, touched: false, note: "", variation: "", seconds: "", leftSeconds: "", rightSeconds: "", quality: "", contactHeight: "", distance: "", source: `Carried from set ${number}`, repSource: "Previous set reps" };
 }
-export function initialDrafts(block: TrainingBlock): Record<string, SetDraft[]> {
+export function preloadDraft(activity: PrescriptionActivity, setNumber: number, memory?: ExerciseMemory, existing?: SetDraft, previous?: SetDraft): SetDraft {
+  if (existing?.done || existing?.touched) return existing;
+  // A legacy single-set baseline is evidence, not a position-specific preload.
+  const base = draftFor(activity.baseline?.basis === "logged_actual" ? { ...activity, baseline: undefined } : activity);
+  const historical = memory?.lastExposure?.sets.find((set) => set.setNumber === setNumber && set.loadMode === base.loadMode);
+  if (historical) return { ...base, loadMode: historical.loadMode, load: str(historical.loadValue), unit: historical.loadUnit ?? base.unit, band: historical.bandLabel ?? "", reps: str(historical.reps), left: str(historical.leftReps), right: str(historical.rightReps), source: `Last workout · set ${setNumber}`, repSource: "Previous reps" };
+  return previous?.done ? carryDraft(previous, setNumber - 1) : base;
+}
+export function mergeSet(block: TrainingBlock, set: SetEntry): TrainingBlock {
+  const sets = block.actual.sets.filter((row) => row.id !== set.id && !(row.blockId === set.blockId && row.exerciseKey === set.exerciseKey && row.setNumber === set.setNumber));
+  return { ...block, actual: { ...block.actual, sets: [...sets, set].sort((a, b) => a.id - b.id) } };
+}
+export function mergeActivity(block: TrainingBlock, activity: ActivityEntry): TrainingBlock {
+  return { ...block, actual: { ...block.actual, activities: [...block.actual.activities.filter((row) => row.id !== activity.id && row.activityKey !== activity.activityKey), activity] } };
+}
+export function initialDrafts(block: TrainingBlock, existing: Record<string, SetDraft[]> = {}): Record<string, SetDraft[]> {
   return Object.fromEntries(block.prescription.activities.filter((a) => a.sets).map((activity) => {
     const actuals = block.actual.sets.filter((set) => set.exerciseKey === activity.key);
     const count = Math.max(activity.sets!.min, ...actuals.map((set) => set.setNumber));
     const rows: SetDraft[] = [];
     for (let i = 0; i < count; i++) {
       const actual = actuals.find((set) => set.setNumber === i + 1);
-      rows.push(actual ? draftFor(activity, actual) : rows[i - 1]?.done ? carryDraft(rows[i - 1], i) : draftFor(activity));
+      rows.push(actual ? draftFor(activity, actual) : preloadDraft(activity, i + 1, block.exerciseMemory?.[activity.key], existing[activity.key]?.[i], rows[i - 1]));
     }
     return [activity.key, rows];
   }));

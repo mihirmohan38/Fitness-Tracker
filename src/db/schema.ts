@@ -31,6 +31,8 @@ export const blocks = sqliteTable(
     startedAt: text("started_at"),
     completedAt: text("completed_at"),
     note: text("note"),
+    sessionPrescriptionJson: text("session_prescription_json"),
+    prescriptionRevision: integer("prescription_revision").notNull().default(0),
   },
   (table) => [uniqueIndex("blocks_day_key_unique").on(table.dayId, table.blockKey), index("blocks_day_idx").on(table.dayId)],
 );

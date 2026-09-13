@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { textDate } from "@/lib/server/production-data";
+import { publishProductionProgram } from "@/db/production-seed";
+import { blockOnePlan } from "@/data/block-1";
 
 import { hasPostgresTestDatabase, withIsolatedPostgres } from "./postgres-test-database";
 
@@ -32,6 +34,18 @@ test("checked-in migrations build an isolated PostgreSQL database", {
     assert.ok(indexNames.has("blocks_day_id_block_key_key"));
     assert.ok(indexNames.has("sets_block_id_exercise_key_set_number_key"));
     assert.ok(indexNames.has("week_adjustments_pkey"));
+
+    const blockColumns = await sql<{ column_name: string; is_nullable: string; column_default: string | null }[]>`
+      select column_name, is_nullable, column_default
+      from information_schema.columns
+      where table_schema = 'public'
+        and table_name = 'blocks'
+        and column_name in ('session_prescription_json', 'prescription_revision')
+      order by column_name
+    `;
+    assert.deepEqual(blockColumns.map((column) => column.column_name), ["prescription_revision", "session_prescription_json"]);
+    assert.equal(blockColumns.find((column) => column.column_name === "prescription_revision")?.is_nullable, "NO");
+    assert.match(blockColumns.find((column) => column.column_name === "prescription_revision")?.column_default ?? "", /0/);
   });
 });
 
@@ -73,5 +87,28 @@ test("production SQL is valid with prepared statements disabled", {
     assert.match(settings.database_name, /^training_log_test_/);
     assert.match(settings.server_version, /^\d+/);
     assert.equal(preparedStatements.length, 0);
+  });
+});
+
+test("production program publication is atomic, idempotent, and activates one immutable version", {
+  skip: !hasPostgresTestDatabase(),
+}, async () => {
+  await withIsolatedPostgres(async ({ sql }) => {
+    await sql`
+      insert into programs (id, name, version, starts_on, plan_json, active)
+      values ('older-program', 'Older program', 'v1', ${blockOnePlan.startsOn}::date, '{}'::jsonb, true)
+    `;
+
+    await publishProductionProgram(sql);
+    await publishProductionProgram(sql);
+
+    const rows = await sql<{ id: string; active: boolean }[]>`select id, active from programs order by id`;
+    assert.equal(rows.filter((row) => row.active).length, 1);
+    assert.equal(rows.find((row) => row.active)?.id, blockOnePlan.id);
+
+    await sql`update programs set name = 'Mutated' where id = ${blockOnePlan.id}`;
+    await assert.rejects(publishProductionProgram(sql), /immutable/);
+    const [mutated] = await sql<{ name: string }[]>`select name from programs where id = ${blockOnePlan.id}`;
+    assert.equal(mutated.name, "Mutated");
   });
 });

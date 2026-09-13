@@ -30,7 +30,9 @@ async function confirm(page: Page) {
 
 test('source → target → review is reversible, anchored reasons stay visible, and closing never writes', async ({ page, request }) => {
   await page.goto('/?date=2026-09-07');
-  await expectCoreControlVisible(page.getByRole('button', { name: 'Start Upper A', exact: true }));
+  const startUpperA = page.getByRole('button', { name: 'Start Upper A', exact: true });
+  await startUpperA.scrollIntoViewIfNeeded();
+  await expectCoreControlVisible(startUpperA);
   await page.getByRole('button', { name: 'Adjust week', exact: true }).click();
   await expect(sheet(page).getByRole('heading', { name: 'Choose a day to move', exact: true })).toBeFocused();
   await expect(sheet(page).getByRole('button', { name: /^(Sunday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday),/ })).toHaveCount(7);
@@ -80,7 +82,9 @@ test('Wed/Thu swap preserves anchors and selected date, moves exactly the bundle
   await expect(page.getByRole('navigation', { name: 'Training week' }).getByRole('button', { name: 'Wednesday, Sep 9 · Upper', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('navigation', { name: 'Training week' }).getByRole('button', { name: 'Monday, Sep 7 · Upper', exact: true })).toHaveAttribute('aria-current', 'date');
   await expect(page.getByText('Moved from Thu, Sep 10', { exact: true }).first()).toBeVisible();
-  await expectCoreControlVisible(page.getByRole('button', { name: 'Start Upper B', exact: true }));
+  const startUpperB = page.getByRole('button', { name: 'Start Upper B', exact: true });
+  await startUpperB.scrollIntoViewIfNeeded();
+  await expectCoreControlVisible(startUpperB);
   const afterWed = allBlocks(await readDay(request, wed));
   const afterThu = allBlocks(await readDay(request, thu));
   const keys = (blocks: typeof afterWed) => blocks.map(block => block.blockKey).sort();

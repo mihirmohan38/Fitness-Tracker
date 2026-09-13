@@ -26,10 +26,10 @@ export default defineConfig({
     screenshot: 'only-on-failure',
   },
   webServer: {
-    command: `node_modules/.bin/next ${process.env.E2E_SERVER_MODE === 'production' ? 'start' : 'dev'} --hostname 127.0.0.1 --port 3100`,
+    command: `node --import tsx src/db/init.ts && node_modules/.bin/next ${process.env.E2E_SERVER_MODE === 'production' ? 'start' : 'dev'} --hostname 127.0.0.1 --port 3100`,
     url: 'http://127.0.0.1:3100',
     reuseExistingServer: false,
     timeout: 120_000,
-    env: { TRAINING_LOG_DB_PATH: path.join(databaseDirectory, 'acceptance.db') },
+    env: { DATABASE_URL: '', DIRECT_URL: '', TRAINING_LOG_DB_PATH: path.join(databaseDirectory, 'acceptance.db'), TRAINING_LOG_NEXT_DIST_DIR: process.env.E2E_SERVER_MODE === 'production' ? '.next' : '.next-e2e', TRAINING_LOG_TEST_TODAY: '2026-09-07' },
   },
 });

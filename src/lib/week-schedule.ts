@@ -1,5 +1,7 @@
 import {
   blockOneMovementPolicy,
+  lowerABlock,
+  lowerBBlock,
   planForDay,
   type BlockOnePlan,
   type MovableDayName,
@@ -115,17 +117,40 @@ function movableKeys(dayName: string): readonly string[] {
   return blockOneMovementPolicy[dayName.toLowerCase() as MovableDayName] ?? [];
 }
 
-export function bundleBlocks(origin: BundleOrigin): PlanBlock[] {
+export function dayBlocks(name: string, lower: LowerVariant, plan?: BlockOnePlan): PlanBlock[] {
+  if (!plan) return planForDay(name, lower);
+  const blocks = plan.schedule[name.toLowerCase()] ?? plan.schedule[name] ?? [];
+  if (name !== "Sunday") return blocks;
+  const variants = (plan as BlockOnePlan & { lowerVariants?: PlanBlock[] }).lowerVariants;
+  const stored = variants?.find((block) => block.key === lower) ?? blocks.find((block) => block.key === lower);
+  // Legacy program JSON stored only Lower A in schedule. Lower B's immutable
+  // pre-snapshot definition predates warm-up/guidance publication.
+  const fallback = structuredClone(lower === "lower_a" ? lowerABlock : lowerBBlock);
+  fallback.activities = fallback.activities.filter((activity) => activity.key !== "warmup").map((activity) => { const copy = { ...activity }; delete copy.guidance; return copy; });
+  const selected = stored ?? fallback;
+  return blocks.map((block) => ["lower_a", "lower_b"].includes(block.key) ? selected : block);
+}
+
+/** A materialized lower workout keeps its identity after older actuals are corrected. */
+export function preserveLowerIdentity(resolved: ResolvedPlanBlock[], plan: BlockOnePlan, storedKeys: string[]): ResolvedPlanBlock[] {
+  const stored = storedKeys.find((key) => key === "lower_a" || key === "lower_b") as LowerVariant | undefined;
+  if (!stored) return resolved;
+  const prescribed = dayBlocks("Sunday", stored, plan).find((block) => block.key === stored);
+  if (!prescribed) throw new Error("The stored lower workout prescription is unavailable.");
+  return resolved.map((item) => ["lower_a", "lower_b"].includes(item.block.key) ? { ...item, block: prescribed } : item);
+}
+
+export function bundleBlocks(origin: BundleOrigin, plan?: BlockOnePlan): PlanBlock[] {
   const name = calendarDayName(origin.originDate);
   const lower = origin.lowerVariant ?? "lower_a";
   const keys = new Set(movableKeys(name));
-  return planForDay(name, lower).filter((block) => keys.has(block.key));
+  return dayBlocks(name, lower, plan).filter((block) => keys.has(block.key));
 }
 
-export function dateBoundBlocks(scheduledDate: string): ResolvedPlanBlock[] {
+export function dateBoundBlocks(scheduledDate: string, plan?: BlockOnePlan): ResolvedPlanBlock[] {
   const name = calendarDayName(scheduledDate);
   const movable = new Set(movableKeys(name));
-  return planForDay(name).filter((block) => !movable.has(block.key)).map((block) => ({
+  return dayBlocks(name, "lower_a", plan).filter((block) => !movable.has(block.key)).map((block) => ({
     block,
     plannedDate: scheduledDate,
     scheduledDate,
@@ -138,14 +163,15 @@ export function resolvedBlocksForDate(
   scheduledDate: string,
   mapping: WeekMapping,
   unresolvedLower: LowerVariant,
+  plan?: BlockOnePlan,
 ): ResolvedPlanBlock[] {
   const isMovable = movableDates(weekStart).includes(scheduledDate);
   const origin = isMovable ? originForDate(weekStart, scheduledDate, mapping) : null;
   const movable = origin
-    ? bundleBlocks({ ...origin, ...(calendarDayName(origin.originDate) === "Sunday" ? { lowerVariant: origin.lowerVariant ?? unresolvedLower } : {}) })
+    ? bundleBlocks({ ...origin, ...(calendarDayName(origin.originDate) === "Sunday" ? { lowerVariant: origin.lowerVariant ?? unresolvedLower } : {}) }, plan)
       .map((block) => ({ block, plannedDate: origin.originDate, scheduledDate, role: "movable_bundle" as const }))
     : [];
-  return [...movable, ...dateBoundBlocks(scheduledDate)];
+  return [...movable, ...dateBoundBlocks(scheduledDate, plan)];
 }
 
 export function mappingChangedDates(weekStart: string, left: WeekMapping, right: WeekMapping): [string, string] {

@@ -2,6 +2,31 @@ import { expect, test } from "@playwright/test";
 
 import { freezeClock } from "../fixtures/training";
 
+test("extension-added body attributes do not surface a hydration mismatch", async ({ page }) => {
+  const hydrationErrors: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error" && message.text().includes("hydrated")) hydrationErrors.push(message.text());
+  });
+  await page.addInitScript(() => {
+    const markBody = () => {
+      if (!document.body) return false;
+      document.body.classList.add("vsc-initialized");
+      return true;
+    };
+    if (!markBody()) {
+      const observer = new MutationObserver(() => {
+        if (markBody()) observer.disconnect();
+      });
+      observer.observe(document, { childList: true, subtree: true });
+    }
+  });
+
+  await page.goto("/?date=2026-09-07");
+  await expect(page.locator("body")).toHaveClass(/vsc-initialized/);
+  await expect(page.getByRole("button", { name: "Start Upper A", exact: true })).toBeVisible();
+  expect(hydrationErrors).toEqual([]);
+});
+
 test("Today initializes the day and week from one API resource", async ({ page }) => {
   const apiRequests: Array<{ path: string; search: string }> = [];
   page.on("request", (request) => {

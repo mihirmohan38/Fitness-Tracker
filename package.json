@@ -6,12 +6,14 @@
     "node": ">=20.9.0"
   },
   "scripts": {
-    "dev": "next dev",
+    "dev": "node --import tsx src/db/init.ts && next dev",
     "build": "next build --webpack",
     "start": "next start",
     "lint": "eslint",
     "db:init": "node --import tsx src/db/init.ts",
+    "db:demo": "node --import tsx src/db/demo-seed.ts",
     "db:migrate:production": "node --import tsx src/db/production-migrate.ts",
+    "db:publish:production": "node --import tsx src/db/production-seed.ts",
     "db:seed": "node --import tsx src/db/seed.ts",
     "db:generate": "drizzle-kit generate",
     "test:backend": "node --import tsx --test tests/backend/**/*.test.ts",
