@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import type { ActivityWriteResponse, PrescriptionActivity, TrainingBlock } from "@/lib/contracts";
 import { request, useNow } from "@/lib/client/api";
+import { mergeActivity } from "@/lib/client/workout-state";
 import { clock, target } from "@/lib/client/format";
 import { ErrorNotice } from "@/components/ui";
 import styles from "@/components/training-instrument.module.css";
@@ -35,7 +36,7 @@ export function ActivityForm({ activity, block, disabled, onSaved, onSavingChang
     saving.current = true; setBusy(true); setError(""); onSavingChange(true);
     const partial = intervals && !rounds.every((round) => round.fast && round.recovery);
     const durationSeconds = warmup ? Math.round((Date.now() - warmupStarted) / 1000) : minutes ? Math.round(Number(minutes) * 60) : intervals ? rounds.reduce((total, round) => total + (round.fast ? 60 : 0) + (round.recovery ? 120 : 0), 0) : null;
-    try { const result = await request<ActivityWriteResponse>("/api/activities", { id: actual?.id, blockId: block.id, activityKey: activity.key, status: partial ? "partial" : "complete", durationSeconds, completed: !partial, details: { note, ...(checkin ? { timing: activity.details?.timing, severity: Number(severity) } : {}), ...(effort ? { effort: Number(effort) } : {}), ...(distance ? { distance: Number(distance), distanceUnit } : {}), ...(intervals ? { rounds } : {}), ...(bestHold ? { bestHoldSeconds: Number(bestHold) } : {}) } }); onSaved(result.block); } catch (reason) { setError(`Entry not saved. ${(reason as Error).message}`); } finally { saving.current = false; setBusy(false); onSavingChange(false); }
+    try { const result = await request<ActivityWriteResponse>("/api/activities", { id: actual?.id, blockId: block.id, activityKey: activity.key, status: partial ? "partial" : "complete", durationSeconds, completed: !partial, details: { note, ...(checkin ? { timing: activity.details?.timing, severity: Number(severity) } : {}), ...(effort ? { effort: Number(effort) } : {}), ...(distance ? { distance: Number(distance), distanceUnit } : {}), ...(intervals ? { rounds } : {}), ...(bestHold ? { bestHoldSeconds: Number(bestHold) } : {}) } }); onSaved(mergeActivity(block, result.activity)); } catch (reason) { setError(`Entry not saved. ${(reason as Error).message}`); } finally { saving.current = false; setBusy(false); onSavingChange(false); }
   }
   if (warmup) return <div className={`${styles.warmup} warmup`}><p className="muted small">{target(activity)}</p><span className="time data">{clock(complete ? actual.durationSeconds ?? 0 : (now - warmupStarted) / 1000)}</span>{error && <ErrorNotice message={error} />}<button className={`button ${complete ? "secondary" : "primary"} full`} disabled={busy || complete || disabled} onClick={save}>{busy ? "Saving…" : complete ? "✓ Warm-up recorded" : "Done warming up"}</button></div>;
   return <form className={`${styles.activityForm} activity-form`} aria-label={activity.name} onSubmit={(event) => { event.preventDefault(); save(); }}><p className="muted small">Target: {target(activity)}</p>

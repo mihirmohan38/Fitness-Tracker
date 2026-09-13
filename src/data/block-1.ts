@@ -1,5 +1,6 @@
 import type { BlockCategory, JsonValue, PrescriptionActivity } from "@/lib/contracts";
 import { evidenceBaselines, noBaseline } from "./baselines";
+import { guidanceForExercise } from "./exercise-guidance";
 
 export interface PlanBlock {
   key: string;
@@ -23,6 +24,7 @@ export interface BlockOnePlan {
   calibrationWeeks: number[];
   schedule: Record<string, PlanBlock[]>;
   lowerAlternation: { first: string; nextAfterCompletedSession: string[] };
+  lowerVariants?: PlanBlock[];
 }
 
 export const blockOneMovementPolicy = {
@@ -52,7 +54,16 @@ const exercise = (
     : { reps: { min: typeof reps === "number" ? reps : reps[0], max: typeof reps === "number" ? reps : reps[1], ...(details.perSide ? { perSide: true } : {}) } }),
   details,
   baseline: noBaseline(),
+  ...(guidanceForExercise(key) ? { guidance: guidanceForExercise(key) } : {}),
 });
+
+export const genericWarmupActivity: PrescriptionActivity = {
+  key: "warmup",
+  name: "Generic warm-up",
+  type: "warmup",
+  optional: false,
+  details: { openTimer: true },
+};
 
 export const flexibilityHolds = [
   { key: "pancake", name: "Pancake stretch", side: null },
@@ -110,6 +121,7 @@ export const lowerABlock: PlanBlock = {
   estimatedMinutes: 65,
   summary: "Pogos, jumps, squats, unilateral work and carries",
   activities: [
+    genericWarmupActivity,
     { ...exercise("pogos", "Pogos", 3), durationSeconds: { min: 10, max: 15 } },
     { ...exercise("countermovement_or_box_jump", "Countermovement jump or box jump", 4, 3), details: { variationRequired: true, qualityOptional: true } },
     { ...exercise("back_squat", "Back squat", 4, [4, 6]), rir: { min: 2, max: 2 }, loadReference: { mode: "external_weight", value: 135, unit: "lb" }, baseline: evidenceBaselines.back_squat },
@@ -130,6 +142,7 @@ export const lowerBBlock: PlanBlock = {
   estimatedMinutes: 65,
   summary: "Broad jumps, bounds, hinges, squats and carries",
   activities: [
+    genericWarmupActivity,
     { ...exercise("broad_jump", "Broad jump", 4, [2, 3]), details: { distanceOptional: true, cleanLandingPriority: true } },
     exercise("lateral_bound", "Lateral bound", 3, 3, { perSide: true }),
     { ...exercise("rdl", "RDL", 4, [5, 7]), rir: { min: 2, max: 2 } },
@@ -149,7 +162,7 @@ const upperA: PlanBlock = {
   estimatedMinutes: 60,
   summary: "High pulls, weighted pull-ups, bench, rows and presses",
   activities: [
-    { key: "warmup", name: "Generic warm-up", type: "warmup", optional: false, details: { openTimer: true } },
+    genericWarmupActivity,
     { ...exercise("band_assisted_high_pull", "Band-assisted high pull", 3, [2, 3]), loadReference: { mode: "named_band_assistance", label: "thick band" }, baseline: evidenceBaselines.band_assisted_high_pull, details: { contactHeightRequired: true, explosive: true } },
     { ...exercise("weighted_pull_up", "Weighted pull-up", 3, [3, 5]), rir: { min: 1, max: 2 }, loadReference: { mode: "added_weight", value: 15, valueMax: 20, unit: "lb" }, baseline: evidenceBaselines.weighted_pull_up },
     { ...exercise("bench_press", "Bench press", 3, [4, 6]), rir: { min: 1, max: 2 }, loadReference: { mode: "external_weight", value: 140, unit: "lb" }, baseline: evidenceBaselines.bench_press },
@@ -169,7 +182,7 @@ const upperB: PlanBlock = {
   estimatedMinutes: 60,
   summary: "Muscle-up drill, incline press, chin-ups, rows and accessories",
   activities: [
-    { key: "warmup", name: "Generic warm-up", type: "warmup", optional: false, details: { openTimer: true } },
+    genericWarmupActivity,
     exercise("banded_muscle_up_or_transition", "Banded full muscle-up or transition drill", 3, [2, 4], { variationRequired: true, bandLabelSupported: true, qualityOptional: true }),
     exercise("incline_dumbbell_press", "Incline dumbbell press", 3, [6, 10]),
     exercise("chin_up_or_pull_up", "Chin-up or bodyweight pull-up", 3, [5, 8], { variationRequired: true }),
@@ -302,14 +315,15 @@ const handstandClass: PlanBlock = {
 };
 
 export const blockOnePlan: BlockOnePlan = {
-  id: "block-1",
+  id: "block-1-2026-09-13-v4",
   name: "Block 1",
-  version: "2026-09-07.v3",
+  version: "2026-09-13.v4",
   startsOn: "2026-09-06",
   totalWeeks: 6,
   timezone: "America/Chicago",
   calibrationWeeks: [1, 2],
   lowerAlternation: { first: "lower_a", nextAfterCompletedSession: ["lower_b", "lower_a"] },
+  lowerVariants: [lowerABlock, lowerBBlock],
   schedule: {
     monday: [upperA, handstandFive, flexibilityBlock],
     tuesday: [intervals, muscleUpMicrodose, handstandFive, kneeCheckins, flexibilityBlock],

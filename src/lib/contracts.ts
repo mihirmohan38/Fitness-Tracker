@@ -83,6 +83,73 @@ export interface PrescriptionActivity {
   };
   baseline?: ExerciseBaseline;
   details?: Record<string, JsonValue>;
+  guidance?: ExerciseGuidance;
+}
+
+export interface ExerciseGuidance {
+  cues: string[];
+  video?: { title: string; source: string; url: string; startSeconds?: number };
+}
+
+export interface ExerciseMemorySet {
+  setNumber: number;
+  loadMode: LoadMode;
+  loadValue: number | null;
+  loadUnit: "lb" | "kg" | null;
+  bandLabel: string | null;
+  reps: number | null;
+  leftReps: number | null;
+  rightReps: number | null;
+  rir: number | null;
+  variation: string | null;
+}
+export interface ExerciseRecord {
+  kind: "heaviest" | "least_assistance";
+  date: string;
+  set: ExerciseMemorySet;
+}
+export interface ExerciseMemory {
+  lastExposure: { date: string; blockId: string; sets: ExerciseMemorySet[] } | null;
+  record: ExerciseRecord | null;
+}
+export type EditableTarget = Pick<PrescriptionActivity, "sets" | "reps" | "rir" | "restSeconds">;
+export type SessionPrescriptionOperation =
+  | { type: "replace"; slotId: string; exerciseKey: string; prescription: EditableTarget; reason?: string }
+  | { type: "add"; afterSlotId?: string; exerciseKey: string; prescription: EditableTarget }
+  | { type: "update"; slotId: string; prescription: EditableTarget }
+  | { type: "reorder"; orderedSlotIds: string[] }
+  | { type: "skip"; slotId: string; reason?: string }
+  | { type: "remove_added"; slotId: string };
+export interface SessionActivitySlot {
+  slotId: string;
+  original: PrescriptionActivity | null;
+  effective: PrescriptionActivity;
+  disposition: "active" | "skipped";
+  countsTowardCompletion: boolean;
+  provenance:
+    | { kind: "prescribed" }
+    | { kind: "added"; addedAt: string }
+    | { kind: "replacement"; replacedActivityKey: string; replacedActivityName: string; replacedAfterCompletedSets: number; reason: string | null; changedAt: string };
+}
+export interface SessionPrescriptionChange {
+  type: SessionPrescriptionOperation["type"];
+  slotId: string | null;
+  changedAt: string;
+  reason: string | null;
+  previousActivity?: PrescriptionActivity;
+}
+export interface SessionPrescriptionSnapshot {
+  schemaVersion: 1;
+  sourceProgram: { id: string; version: string };
+  block: { key: string; name: string; kind: string; category: BlockCategory; required: boolean; estimatedMinutes: number; summary: string; setupNotes?: string };
+  slots: SessionActivitySlot[];
+  changes: SessionPrescriptionChange[];
+}
+export interface SessionPrescriptionInput { expectedRevision: number; operation: SessionPrescriptionOperation }
+export interface SessionPrescriptionResponse {
+  prescription: SessionPrescriptionSnapshot;
+  prescriptionRevision: number;
+  exerciseMemory?: Record<string, ExerciseMemory>;
 }
 
 export interface SetEntry {
@@ -145,6 +212,10 @@ export interface TrainingBlock {
   prescription: { activities: PrescriptionActivity[] };
   actual: { sets: SetEntry[]; activities: ActivityEntry[] };
   previousPerformance: PreviousPerformance | null;
+  sessionPrescription?: SessionPrescriptionSnapshot | null;
+  prescriptionRevision?: number;
+  exerciseMemory?: Record<string, ExerciseMemory>;
+  exerciseLibrary?: PrescriptionActivity[];
   schedule: {
     role: "movable_bundle" | "date_bound" | "fixed_event";
     plannedDate: string;
@@ -222,12 +293,10 @@ export interface ActivityWriteInput {
 export interface SetWriteResponse {
   set: SetEntry;
   prescribedRestSeconds: number | null;
-  block: TrainingBlock;
 }
 
 export interface ActivityWriteResponse {
   activity: ActivityEntry;
-  block: TrainingBlock;
 }
 
 export interface HistoryDay {

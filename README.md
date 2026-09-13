@@ -19,11 +19,18 @@ Requires Node.js 20.9+ and pnpm 11.
 
 ```bash
 pnpm install
-pnpm db:init
+pnpm db:demo
 pnpm dev
 ```
 
 Open [http://localhost:3000](http://localhost:3000).
+
+`db:demo` applies local SQLite migrations, publishes the current program locally,
+and inserts six persistent example workouts. It is safe to run again: existing
+demo rows are kept rather than duplicated or overwritten. Use `pnpm db:init`
+instead when you deliberately want the program with no example workout history.
+`pnpm dev` also reapplies local migrations before starting, so an older SQLite
+file fails during startup rather than leaving the browser with an opaque error.
 
 Useful checks:
 
@@ -31,6 +38,7 @@ Useful checks:
 pnpm typecheck
 pnpm lint
 pnpm test:backend
+pnpm test:postgres
 pnpm test:e2e
 ```
 

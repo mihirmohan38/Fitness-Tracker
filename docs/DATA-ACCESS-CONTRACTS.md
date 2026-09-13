@@ -30,21 +30,21 @@ also checks that:
 
 | GET route | Repository read | Contract | Warm query ceiling | Cardinality check |
 | --- | --- | --- | ---: | --- |
-| `/api/program` | Program | Open known debt | Observed: 1 warm | Fixed resource |
-| `/api/week-adjustments` | Week Schedule | Open known debt | Observed: 3 warm | Empty vs populated week |
+| `/api/program` | Program | Enforced | 1 | Fixed resource |
+| `/api/week-adjustments` | Week Schedule | Enforced | 3 | Empty vs populated week |
 | `/api/history` list | History list | Enforced | 4 | 1 vs 20 returned days |
 | `/api/history` detail | History detail | Enforced | 4 | Sparse vs dense day evidence |
 | `/api/reports/weekly` | Weekly Review | Enforced | 4 | 1 vs 14 requested days |
 | `/api/export` | Full export | Enforced | 7 | 1 vs 20 stored days |
 | `/api/today` | Today | Enforced | 3 | Virtual vs materialized day |
-| `/api/blocks/[id]` | Block detail | Open known debt | Target: 3 | Currently about 6 warm queries |
+| `/api/blocks/[id]` | Block detail | Enforced | 3 | Sparse vs dense history and exercise library |
 
-Program and Week Schedule have bounded measured counts, but remain open because
-the active-plan path can seed at runtime and they do not yet have executable
-total-query and no-write contracts. Block Detail also exceeds its target count.
-These open entries are recorded debt, not exemptions from the no-write invariant
-or permission to regress further. Close them by adding passing PostgreSQL budget
-and no-write tests, then change their inventory status to `enforced`.
+Program, Week Schedule, and Block Detail have executable total-query and
+no-write contracts in `tests/postgres/workout-execution.test.ts`. Block Detail
+loads context, current evidence, and all exercise memory in three statements.
+Runtime reads no longer seed programs; initialize and publish them explicitly.
+These hosted contracts require an isolated `TEST_DATABASE_URL`; a skipped
+PostgreSQL suite does not validate hosted behavior.
 
 ## Required test coverage
 
