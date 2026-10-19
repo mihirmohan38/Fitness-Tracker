@@ -7,6 +7,7 @@ It deliberately does not coach, prescribe progression, or generate plan changes.
 ## What it does
 
 - Shows the next prescribed workout and its required, later, optional, and complete blocks
+- Keeps the active weekly schedule available after its nominal duration until a newer program is published
 - Records sets, reps, load, units, RIR, rest, duration, quality, substitutions, and notes
 - Supports upper/lower sessions, running, sport, skill work, classes, and daily flexibility
 - Displays prior performance alongside the current prescription

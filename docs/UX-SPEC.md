@@ -110,7 +110,7 @@ Hide comment
 [Complete set]
 ```
 
-Gym-context critique: seven full day names and full focus titles would crowd a 390px screen. Use three-letter weekdays and short focus words, with full dates/focus in accessible names. The strip is a navigator, not a second dashboard: no extra totals, swipes, calendar grid, or third-party date picker. Selected day gets a blue outlined/filled state; the actual current date has a separate visible Today marker and `aria-current=date`. Previous/next week retain the selected weekday and stop at program boundaries. At larger text sizes the day layout may wrap instead of clipping.
+Gym-context critique: seven full day names and full focus titles would crowd a 390px screen. Use three-letter weekdays and short focus words, with full dates/focus in accessible names. The strip is a navigator, not a second dashboard: no extra totals, swipes, calendar grid, or third-party date picker. Selected day gets a blue outlined/filled state; the actual current date has a separate visible Today marker and `aria-current=date`. Previous/next week retain the selected weekday. Previous navigation stops at the program start; next navigation continues while the program remains active, including after its nominal duration. At larger text sizes the day layout may wrap instead of clipping.
 
 Unit buttons use `aria-pressed` and convert the editable load with 1 kg = 2.2046226218 lb, rounded to one decimal without trailing `.0`. A blank load remains blank. Keep a small original-amount anchor inside the existing draft so repeated toggles do not compound rounding; typing/stepping the load replaces that anchor. Never rewrite prior saved history or change its provenance label. Save only the visible chosen value/unit through the existing endpoint.
 
