@@ -111,7 +111,7 @@ test('optional set comments collapse, persist, allow correction, and never carry
   await expectNoHorizontalOverflow(page);
 });
 
-test('always-visible week navigation fits mobile, distinguishes selected from Today, and respects program boundaries', async ({ page, request }) => {
+test('always-visible week navigation fits mobile, distinguishes selected from Today, and continues the active program', async ({ page, request }) => {
   await openTrainingDay(page, '2026-09-07');
   const week = page.getByRole('navigation', { name: 'Training week', exact: true });
   const monday = week.getByRole('button', { name: 'Monday, Sep 7 · Upper', exact: true });
@@ -147,8 +147,12 @@ test('always-visible week navigation fits mobile, distinguishes selected from To
   await expect(page).toHaveURL('/?date=2026-09-07');
   await expect(monday).toHaveAttribute('aria-pressed', 'true');
   await page.goto('/?date=2026-10-17');
-  await expect(week.getByRole('button', { name: 'Next week', exact: true })).toBeDisabled();
+  await expect(week.getByRole('button', { name: 'Next week', exact: true })).toBeEnabled();
   await expect(week.getByRole('button', { name: 'Saturday, Oct 17 · Boxing', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await week.getByRole('button', { name: 'Next week', exact: true }).click();
+  await expect(page).toHaveURL('/?date=2026-10-24');
+  await expect(page.getByText('Week 7 · Continuing program', { exact: true })).toBeVisible();
+  await expect(week.getByRole('button', { name: 'Saturday, Oct 24 · Boxing', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expectNoHorizontalOverflow(page);
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.screenshot({ path: `${screenshotRoot}/mini-after-week-boundary-desktop.png` });

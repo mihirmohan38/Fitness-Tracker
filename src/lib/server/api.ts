@@ -14,6 +14,7 @@ const BAD_REQUEST_PATTERNS = [
   /\brequires?\b/i,
   /must be/i,
   /only future/i,
+  /before the active program starts/i,
   /outside the active .+ range/i,
   /not prescribed/i,
   /already started or recorded/i,

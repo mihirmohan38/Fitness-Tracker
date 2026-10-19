@@ -4,15 +4,14 @@ export function addTrainingDays(date: string, amount: number): string {
   value.setUTCDate(value.getUTCDate() + amount);
   return value.toISOString().slice(0, 10);
 }
-export function trainingWeek(date: string, startsOn: string, totalWeeks: number) {
-  const index = Math.max(0, Math.min(totalWeeks - 1, Math.floor((Date.parse(date) - Date.parse(startsOn)) / 604800000)));
+export function trainingWeek(date: string, startsOn: string) {
+  const index = Math.max(0, Math.floor((Date.parse(date) - Date.parse(startsOn)) / 604800000));
   const start = addTrainingDays(startsOn, index * 7);
-  return { index, dates: weekDays.map((_, day) => addTrainingDays(start, day)), end: addTrainingDays(startsOn, totalWeeks * 7 - 1) };
+  return { index, dates: weekDays.map((_, day) => addTrainingDays(start, day)) };
 }
-export function adjacentTrainingWeek(date: string, startsOn: string, totalWeeks: number, direction: -1 | 1) {
-  const end = addTrainingDays(startsOn, totalWeeks * 7 - 1);
-  const next = addTrainingDays(date < startsOn ? startsOn : date > end ? end : date, direction * 7);
-  return next < startsOn ? startsOn : next > end ? end : next;
+export function adjacentTrainingWeek(date: string, startsOn: string, direction: -1 | 1) {
+  const next = addTrainingDays(date < startsOn ? startsOn : date, direction * 7);
+  return next < startsOn ? startsOn : next;
 }
 export function trainingFocus(name: string, short = false): string {
   if (/upper/i.test(name)) return "Upper";

@@ -69,7 +69,7 @@ export function weekStartForDate(plan: BlockOnePlan, date: string): string {
 export function assertProgramWeek(plan: BlockOnePlan, weekStart: string): void {
   assertIsoDate(weekStart);
   const offset = calendarDaysBetween(plan.startsOn, weekStart);
-  if (offset < 0 || offset >= plan.totalWeeks * 7 || offset % 7 !== 0 || calendarDayName(weekStart) !== "Sunday") {
+  if (offset < 0 || offset % 7 !== 0 || calendarDayName(weekStart) !== "Sunday") {
     throw new Error("weekStart must be a Sunday in the active program.");
   }
 }

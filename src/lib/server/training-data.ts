@@ -175,7 +175,7 @@ function ensureDayInside(db: TrainingDatabase, date: string): { id: string; plan
   assertDate(date);
   const plan = planForDate(db, date);
   const offset = daysBetween(plan.startsOn, date);
-  if (offset < 0 || offset >= plan.totalWeeks * 7) throw new Error("Date is outside the active Block 1 range.");
+  if (offset < 0) throw new Error("Date is before the active program starts.");
   const weekStart = weekStartForDate(plan, date);
   db.insert(weekAdjustments).values({ programId: plan.id, weekStart, mappingJson: "{}", revision: 0, updatedAt: new Date().toISOString() }).onConflictDoNothing().run();
   const result = reconcileDay(db, plan, date, readMapping(db, plan, weekStart).mapping);
@@ -371,7 +371,7 @@ export function getToday(date: string, suppliedDb?: TrainingDatabase): TodayResp
   assertDate(date);
   const plan = planForDate(db, date);
   const offset = daysBetween(plan.startsOn, date);
-  if (offset < 0 || offset >= plan.totalWeeks * 7) throw new Error("Date is outside the active Block 1 range.");
+  if (offset < 0) throw new Error("Date is before the active program starts.");
   const hydrated = projectedBlocksForDate(db, plan, date);
   const completedBlocks = hydrated.filter((block) => terminalStatuses.has(block.status));
   const open = hydrated.filter((block) => !terminalStatuses.has(block.status));
@@ -660,7 +660,7 @@ function materializeBlockForMutation(db: TrainingDatabase, blockId: string): { b
   if (!reference) throw new Error("Block not found.");
   const plan = planForDate(db, reference.date);
   const offset = daysBetween(plan.startsOn, reference.date);
-  if (offset < 0 || offset >= plan.totalWeeks * 7) throw new Error("Block not found.");
+  if (offset < 0) throw new Error("Block not found.");
   const resolved = resolvedPlan(db, plan, reference.date);
   if (!resolved.some((item) => item.block.key === reference.blockKey)) throw new Error("Block not found.");
   ensureDayInside(db, reference.date);
@@ -869,10 +869,9 @@ export function getWeeklyReport(from: string, to: string, suppliedDb?: TrainingD
   const storedDates = new Set(db.select({ date: days.date }).from(days).where(and(gte(days.date, from), lte(days.date, to))).all().map((row) => row.date));
   const activeRow = db.select().from(programs).where(eq(programs.active, true)).get();
   const plan = activeRow ? parseJson<BlockOnePlan>(activeRow.planJson, blockOnePlan) : planForDate(db, [...storedDates][0] ?? from);
-  const programEndsOn = addDays(plan.startsOn, plan.totalWeeks * 7 - 1);
   const requestedDates = Array.from({ length: count + 1 }, (_, index) => addDays(from, index));
   const sessions = requestedDates
-    .filter((date) => storedDates.has(date) || Boolean(activeRow && date >= plan.startsOn && date <= programEndsOn))
+    .filter((date) => storedDates.has(date) || Boolean(activeRow && date >= plan.startsOn))
     .map((date) => historyDay(db, date));
   const summary: WeeklyReportResponse["requiredSummary"] = { not_started: 0, in_progress: 0, complete: 0, partial: 0, skipped: 0, replaced: 0, total: 0 };
   const missingCalibrationFields: WeeklyReportResponse["missingCalibrationFields"] = [];
@@ -906,7 +905,7 @@ export function getWeeklyReport(from: string, to: string, suppliedDb?: TrainingD
   }
   return {
     range: { from, to },
-    program: programSummary(sessions[0] ? planForDate(db, sessions[0].date) : plan, sessions[0]?.date ?? (to < plan.startsOn ? plan.startsOn : programEndsOn)),
+    program: programSummary(sessions[0] ? planForDate(db, sessions[0].date) : plan, sessions[0]?.date ?? (to < plan.startsOn ? plan.startsOn : to)),
     requiredSummary: summary,
     sessions,
     missingCalibrationFields,

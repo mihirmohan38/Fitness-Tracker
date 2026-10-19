@@ -26,6 +26,10 @@ test("apiError keeps validation and domain failures in the 4xx range", async () 
     status: 400,
     body: { error: { code: "BAD_REQUEST", message: "A date query parameter is required." } },
   });
+  assert.deepEqual(await response(new Error("Date is before the active program starts.")), {
+    status: 400,
+    body: { error: { code: "BAD_REQUEST", message: "Date is before the active program starts." } },
+  });
   assert.deepEqual(await response(new Error("Block not found.")), {
     status: 404,
     body: { error: { code: "NOT_FOUND", message: "Block not found." } },
