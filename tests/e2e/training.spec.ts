@@ -46,6 +46,10 @@ test('desktop navigation stays read-only and has no out-of-scope product surface
     await expectNoHorizontalOverflow(page);
     await expect(page.getByRole('button', { name: /sign in|log in|create account|edit program|build program|AI recommend/i })).toHaveCount(0);
     await expect(page.getByText(/streak|leaderboard|personal record|crush it|optimal load/i)).toHaveCount(0);
+    if (destination === 'Program') {
+      await expect(page.getByText(/Starting reference:\s+undefined/i)).toHaveCount(0);
+      await expect(page.getByText(/Starting reference:\s+Bodyweight/i).first()).toBeVisible();
+    }
   }
 });
 
