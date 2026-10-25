@@ -12,7 +12,7 @@ import { applySessionOperation, createSessionPrescription, parseSessionPrescript
 import { assembleExerciseMemory } from "./exercise-memory";
 import type { SessionPrescriptionInput, SessionPrescriptionResponse, SessionPrescriptionSnapshot } from "@/lib/contracts";
 import { dayBlocks, preserveLowerIdentity } from "@/lib/week-schedule";
-import { addCalendarDays, assertIsoDate, assertProgramWeek, bundleBlocks, calendarDayName, calendarDaysBetween, chicagoDate, compactMapping, dateBoundBlocks, expandedMapping, mappingChangedDates, movableDates, originForDate, parseWeekMapping, resolvedBlocksForDate, weekStartForDate, type BundleOrigin, type ResolvedPlanBlock, type WeekMapping } from "@/lib/week-schedule";
+import { addCalendarDays, assertIsoDate, assertProgramWeek, bundleBlocks, calendarDayName, calendarDaysBetween, chicagoDate, compactMapping, dateBoundBlocks, expandedMapping, mappingChangedDates, movableDates, originForDate, parseWeekMapping, pinnedLowerVariant, resolvedBlocksForDate, weekStartForDate, type BundleOrigin, type ResolvedPlanBlock, type WeekMapping } from "@/lib/week-schedule";
 
 type Row = Record<string, any>;
 type QuerySql = ProductionQuerySql;
@@ -59,7 +59,7 @@ function programSummary(plan: BlockOnePlan, date: string): ProgramSummary { cons
 async function lowerKey(ctx: Context, date: string): Promise<"lower_a" | "lower_b"> { const [row] = await query(ctx, "lower-variant")`select count(*)::int as count from blocks b join days d on d.id=b.day_id where d.date < ${date}::date and b.status='complete' and b.block_key in ('lower_a','lower_b')` as Row[]; return Number(row?.count ?? 0) % 2 === 0 ? "lower_a" : "lower_b"; }
 function weekStateFromRow(row: Row | undefined, weekStart: string): WeekState { return row ? { mapping: parseWeekMapping(parse(row.mapping_json, null), weekStart), previous: row.previous_mapping_json == null ? null : parseWeekMapping(parse(row.previous_mapping_json, null), weekStart), revision: Number(row.revision) } : { mapping: {}, previous: null, revision: 0 }; }
 async function readMapping(ctx: Context, plan: BlockOnePlan, weekStart: string): Promise<WeekState> { const [row] = await query(ctx, "week-state")`select mapping_json,previous_mapping_json,revision from week_adjustments where program_id=${plan.id} and week_start=${weekStart}::date` as Row[]; return weekStateFromRow(row, weekStart); }
-async function resolvedPlan(ctx: Context, plan: BlockOnePlan, date: string, mapping?: WeekMapping, knownLower?: "lower_a" | "lower_b"): Promise<ResolvedPlanBlock[]> { const weekStart = weekStartForDate(plan, date); const saved = mapping ?? (await readMapping(ctx, plan, weekStart)).mapping; const origin = movableDates(weekStart).includes(date) ? originForDate(weekStart, date, saved) : null; const lower = origin?.lowerVariant ?? knownLower ?? await lowerKey(ctx, origin?.originDate ?? date); return resolvedBlocksForDate(weekStart, date, saved, lower, plan); }
+async function resolvedPlan(ctx: Context, plan: BlockOnePlan, date: string, mapping?: WeekMapping, knownLower?: "lower_a" | "lower_b"): Promise<ResolvedPlanBlock[]> { const weekStart = weekStartForDate(plan, date); const saved = mapping ?? (await readMapping(ctx, plan, weekStart)).mapping; const origin = movableDates(weekStart).includes(date) ? originForDate(weekStart, date, saved) : null; const lowerDate = origin?.originDate ?? date; const lower = origin?.lowerVariant ?? pinnedLowerVariant(plan, lowerDate) ?? knownLower ?? await lowerKey(ctx, lowerDate); return resolvedBlocksForDate(weekStart, date, saved, lower, plan); }
 function pristine(row: Row): boolean { return row.status === "not_started" && !row.started_at && !row.completed_at && !row.replacement && !String(row.note ?? "").trim() && !row.session_prescription_json && !row.has_sets && !row.has_activities; }
 
 function withDayWorkoutSlots(plan: BlockOnePlan, date: string, resolved: ResolvedPlanBlock[], stored: DayWorkoutPrescription | null): ResolvedDayPlanBlock[] {
@@ -233,7 +233,7 @@ function resolvedProjectionForDate(projection: BulkProjection, plan: BlockOnePla
   const mapping = projection.weekStates.get(`${plan.id}:${weekStart}`)?.mapping ?? {};
   const origin = movableDates(weekStart).includes(date) ? originForDate(weekStart, date, mapping) : null;
   const lowerDate = origin?.originDate ?? date;
-  const lower = origin?.lowerVariant ?? lowerVariantBefore(projection.completedLowerDates, lowerDate);
+  const lower = origin?.lowerVariant ?? pinnedLowerVariant(plan, lowerDate) ?? lowerVariantBefore(projection.completedLowerDates, lowerDate);
   const resolved = preserveLowerIdentity(resolvedBlocksForDate(weekStart, date, mapping, lower, plan), plan, (projection.blocksByDate.get(date) ?? []).map((row) => String(row.block_key)));
   const stored = parseDayWorkoutPrescription(projection.days.get(date)?.workout_prescription_json);
   return withDayWorkoutSlots(plan, date, resolved, stored);
@@ -326,7 +326,7 @@ async function hydrateProjectionDates(ctx: Context, projection: BulkProjection, 
   });
 }
 
-function bundleRowsFromState(plan: BlockOnePlan, states: WeekBlockState[], date: string, mapping: WeekMapping, lower: "lower_a" | "lower_b"): WeekBlockState[] { const weekStart=weekStartForDate(plan,date); const origin=originForDate(weekStart,date,mapping); const concrete=calendarDayName(origin.originDate)==="Sunday"&&!origin.lowerVariant?{...origin,lowerVariant:lower}:origin; const keys=new Set(bundleBlocks(concrete, plan).map((block)=>block.key)); return states.filter((row)=>row.date===date&&(keys.has(row.block_key)||((keys.has("lower_a")||keys.has("lower_b"))&&["lower_a","lower_b"].includes(row.block_key)))); }
+function bundleRowsFromState(plan: BlockOnePlan, states: WeekBlockState[], date: string, mapping: WeekMapping, lower: "lower_a" | "lower_b"): WeekBlockState[] { const weekStart=weekStartForDate(plan,date); const origin=originForDate(weekStart,date,mapping); const concrete=calendarDayName(origin.originDate)==="Sunday"&&!origin.lowerVariant?{...origin,lowerVariant:pinnedLowerVariant(plan,origin.originDate)??lower}:origin; const keys=new Set(bundleBlocks(concrete, plan).map((block)=>block.key)); return states.filter((row)=>row.date===date&&(keys.has(row.block_key)||((keys.has("lower_a")||keys.has("lower_b"))&&["lower_a","lower_b"].includes(row.block_key)))); }
 function bundleIsPristineFromState(plan: BlockOnePlan, states: WeekBlockState[], date: string, mapping: WeekMapping, lower: "lower_a" | "lower_b") { return bundleRowsFromState(plan,states,date,mapping,lower).every(pristine); }
 function anchoredReason(key:string):"daily"|"fixed_event"|"linked_check_in" { return key==="flexibility"?"daily":key==="knee_checkin_from_tuesday"?"linked_check_in":"fixed_event"; }
 function assembleWeekSchedule(
@@ -345,7 +345,7 @@ function assembleWeekSchedule(
     const origin = isMovable ? originForDate(weekStart, date, state.mapping) : null;
     const pinnedLower = blockState.find((row) => row.date === date && ["lower_a", "lower_b"].includes(row.block_key) && (row.session_prescription_json != null || !pristine(row)))?.block_key as "lower_a" | "lower_b" | undefined;
     const concrete: BundleOrigin | null = origin && calendarDayName(origin.originDate) === "Sunday"
-      ? { ...origin, lowerVariant: pinnedLower ?? origin.lowerVariant ?? lower }
+      ? { ...origin, lowerVariant: pinnedLower ?? origin.lowerVariant ?? pinnedLowerVariant(plan, origin.originDate) ?? lower }
       : origin;
     const bundle = concrete ? bundleBlocks(concrete, plan) : [];
     const main = bundle.find((block) => block.category === "main") ?? bundle[0];
@@ -415,7 +415,7 @@ export async function getToday(date: string, options?: ProductionRepositoryOptio
       : [],
   );
   const state = projection.weekStates.get(`${plan.id}:${weekStart}`) ?? { mapping: {}, previous: null, revision: 0 };
-  const lower = lowerVariantBefore(projection.completedLowerDates, weekStart);
+  const lower = pinnedLowerVariant(plan, weekStart) ?? lowerVariantBefore(projection.completedLowerDates, weekStart);
   return assembleToday(
     date,
     String(projection.days.get(date)?.id ?? `day_${date}`),
@@ -731,7 +731,7 @@ export async function getWeekSchedule(weekStart: string, options?: ProductionRep
   const plan = await activePlan(ctx);
   assertProgramWeek(plan, weekStart);
   const [state, blocks] = await Promise.all([readMapping(ctx, plan, weekStart), weekBlockState(ctx, weekStart)]);
-  return assembleWeekSchedule(plan, weekStart, state, chicagoDate(), blocks.rows, blocks.lower);
+  return assembleWeekSchedule(plan, weekStart, state, chicagoDate(), blocks.rows, pinnedLowerVariant(plan, weekStart) ?? blocks.lower);
 }
 
 function assertSwapDates(plan: BlockOnePlan, input: Extract<WeekAdjustmentInput, { action: "swap" }>, today: string) {
@@ -812,7 +812,7 @@ export async function adjustWeek(input: WeekAdjustmentInput, options?: Productio
       const expanded = expandedMapping(input.weekStart, state.mapping);
       for (const date of changedDates) {
         const origin = expanded[date];
-        if (calendarDayName(origin.originDate) === "Sunday" && !origin.lowerVariant) expanded[date] = { ...origin, lowerVariant: snapshot.lower };
+        if (calendarDayName(origin.originDate) === "Sunday" && !origin.lowerVariant) expanded[date] = { ...origin, lowerVariant: pinnedLowerVariant(plan, origin.originDate) ?? snapshot.lower };
       }
       previous = compactMapping(input.weekStart, expanded);
       [expanded[input.fromDate], expanded[input.toDate]] = [expanded[input.toDate], expanded[input.fromDate]];
@@ -941,7 +941,7 @@ export async function getExport(options?: ProductionRepositoryOptions) {
     const mapping = mappingsByWeek.get(`${plan.id}:${weekStart}`) ?? {};
     const origin = movableDates(weekStart).includes(date) ? originForDate(weekStart, date, mapping) : null;
     const lowerDate = origin?.originDate ?? date;
-    const lower = origin?.lowerVariant ?? lowerVariantBefore(completedLowerDates, lowerDate);
+    const lower = origin?.lowerVariant ?? pinnedLowerVariant(plan, lowerDate) ?? lowerVariantBefore(completedLowerDates, lowerDate);
     const defaults = preserveLowerIdentity(resolvedBlocksForDate(weekStart, date, mapping, lower, plan), plan, (blocksByDay.get(String(day.id)) ?? []).map((row) => String(row.block_key)));
     const dayWorkoutPrescription = parseDayWorkoutPrescription(day.workout_prescription_json);
     const resolved = withDayWorkoutSlots(plan, date, defaults, dayWorkoutPrescription);

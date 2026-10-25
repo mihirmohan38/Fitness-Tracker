@@ -79,13 +79,6 @@ export const exerciseGuidance: Readonly<Record<string, ExerciseGuidance>> = {
       "Stop if the pelvis sags or the groin pinches.",
     ],
   },
-  pallof_press: {
-    cues: [
-      "Stack the ribs over the pelvis before pressing.",
-      "Press straight out without letting the torso rotate.",
-      "Return under control while keeping the hips still.",
-    ],
-  },
   standing_calf_raise: {
     cues: [
       "Keep pressure through the base of the big toe.",

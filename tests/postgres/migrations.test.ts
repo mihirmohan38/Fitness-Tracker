@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 
-import { textDate } from "@/lib/server/production-data";
+import { getTodayWithSql, textDate } from "@/lib/server/production-data";
 import { publishProductionProgram } from "@/db/production-seed";
 import { blockOnePlan } from "@/data/block-1";
 
@@ -61,6 +61,39 @@ test("checked-in migrations build an isolated PostgreSQL database", {
     assert.equal(dayColumns.find((column) => column.column_name === "workout_prescription_json")?.is_nullable, "YES");
     assert.equal(dayColumns.find((column) => column.column_name === "workout_prescription_revision")?.is_nullable, "NO");
     assert.match(dayColumns.find((column) => column.column_name === "workout_prescription_revision")?.column_default ?? "", /0/);
+  }, { includeProgramPublications: true });
+});
+
+test("automatic v7 publication migration activates Lower B for the pinned test date", {
+  skip: !hasPostgresTestDatabase(),
+}, async () => {
+  await withIsolatedPostgres(async ({ sql }) => {
+    await sql`
+      insert into programs (id, name, version, starts_on, plan_json, active)
+      values ('older-program', 'Older program', 'v1', ${blockOnePlan.startsOn}::date, '{}'::jsonb, true)
+    `;
+    await sql`insert into days (id, date, program_id) values ('day_2026-10-25', '2026-10-25', 'older-program')`;
+    await sql`insert into blocks (id, day_id, block_key) values ('day_2026-10-25_lower_a', 'day_2026-10-25', 'lower_a')`;
+
+    const migration = await readFile(
+      path.join(process.cwd(), "supabase", "migrations", "20261025190000_publish_block_1_v7.sql"),
+      "utf8",
+    );
+    await sql.unsafe(migration);
+
+    const active = await sql<{ id: string }[]>`select id from programs where active`;
+    assert.deepEqual(active.map((row) => row.id), [blockOnePlan.id]);
+    const [day] = await sql<{ program_id: string }[]>`select program_id from days where id = 'day_2026-10-25'`;
+    assert.equal(day.program_id, blockOnePlan.id);
+    const remainingBlocks = await sql`select id from blocks where day_id = 'day_2026-10-25'`;
+    assert.equal(remainingBlocks.length, 0);
+    const [adjustment] = await sql<{ mapping_json: Record<string, { lowerVariant: string }> }[]>`
+      select mapping_json from week_adjustments
+      where program_id = ${blockOnePlan.id} and week_start = '2026-10-25'
+    `;
+    assert.equal(adjustment.mapping_json["2026-10-25"]?.lowerVariant, "lower_b");
+    const today = await getTodayWithSql("2026-10-25", sql);
+    assert.equal(today.mainBlock?.blockKey, "lower_b");
   });
 });
 
@@ -154,6 +187,8 @@ test("production program publication is atomic, idempotent, and activates one im
       insert into programs (id, name, version, starts_on, plan_json, active)
       values ('older-program', 'Older program', 'v1', ${blockOnePlan.startsOn}::date, '{}'::jsonb, true)
     `;
+    await sql`insert into days (id, date, program_id) values ('day_2026-10-25', '2026-10-25', 'older-program')`;
+    await sql`insert into blocks (id, day_id, block_key) values ('day_2026-10-25_lower_a', 'day_2026-10-25', 'lower_a')`;
 
     await publishProductionProgram(sql);
     await publishProductionProgram(sql);
@@ -161,6 +196,12 @@ test("production program publication is atomic, idempotent, and activates one im
     const rows = await sql<{ id: string; active: boolean }[]>`select id, active from programs order by id`;
     assert.equal(rows.filter((row) => row.active).length, 1);
     assert.equal(rows.find((row) => row.active)?.id, blockOnePlan.id);
+    const [reboundDay] = await sql<{ program_id: string }[]>`select program_id from days where id = 'day_2026-10-25'`;
+    assert.equal(reboundDay.program_id, blockOnePlan.id);
+    const reboundBlocks = await sql`select id from blocks where day_id = 'day_2026-10-25'`;
+    assert.equal(reboundBlocks.length, 0);
+    const today = await getTodayWithSql("2026-10-25", sql);
+    assert.equal(today.mainBlock?.blockKey, "lower_b");
 
     await sql`update programs set name = 'Mutated' where id = ${blockOnePlan.id}`;
     await assert.rejects(publishProductionProgram(sql), /immutable/);

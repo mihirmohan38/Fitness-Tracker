@@ -1,8 +1,8 @@
-# Block 1 v6 — strength plus athletic lower-body test
+# Block 1 v7 — strength plus athletic lower-body test
 
 **Status:** Approved test candidate; not yet published to production
 
-**Version:** `2026-10-25.v6` (`block-1-2026-10-25-v6`)
+**Version:** `2026-10-25.v7` (`block-1-2026-10-25-v7`)
 
 **Effective test date:** 2026-10-25
 
@@ -23,6 +23,8 @@
 
 Lower A and Lower B alternate only when a lower session is completed. A missed Sunday does not silently advance the sequence.
 
+The first v7 test exposure on 2026-10-25 is explicitly pinned to Lower B so the new functional session can be tested immediately. Normal completion-based alternation resumes afterward.
+
 Flexibility is a required, independent block on all seven days. Completing strength, running, or class work never completes flexibility. All flexibility entries below use the same approved two-round player, about 12 minutes; the `Later today` placement does not restrict when it can be started.
 
 ## Sunday — Lower A
@@ -36,7 +38,6 @@ Flexibility is a required, independent block on all seven days. Completing stren
 7. Seated leg curl — 2 × 8–12
 8. Seated calf raise — 2 × 10–15
 9. Long-lever Copenhagen plank — 2 × 10–20 seconds per side
-10. Pallof press — 2 × 6–10 per side
 
 ## Sunday — Lower B
 

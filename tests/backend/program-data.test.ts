@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 
 import {
   blockOnePlan,
@@ -21,8 +23,8 @@ function activity(block: PlanBlock, key: string) {
 
 describe("versioned Block 1 program content", () => {
   test("uses a distinct immutable identity for the lower-body revision", () => {
-    assert.equal(blockOnePlan.id, "block-1-2026-10-25-v6");
-    assert.equal(blockOnePlan.version, "2026-10-25.v6");
+    assert.equal(blockOnePlan.id, "block-1-2026-10-25-v7");
+    assert.equal(blockOnePlan.version, "2026-10-25.v7");
     assert.equal(blockOnePlan.startsOn, "2026-09-06");
     assert.equal(blockOnePlan.totalWeeks, 12);
   });
@@ -49,7 +51,7 @@ describe("versioned Block 1 program content", () => {
 
     assert.equal(lowerABlock.activities[1].key, "pogos");
     assert.equal(lowerBBlock.activities[1].key, "broad_jump");
-    assert.equal(lowerABlock.estimatedMinutes, 85);
+    assert.equal(lowerABlock.estimatedMinutes, 80);
     assert.equal(lowerBBlock.estimatedMinutes, 85);
   });
 
@@ -60,6 +62,17 @@ describe("versioned Block 1 program content", () => {
     assert.deepEqual(serialized.lowerVariants?.map((block) => block.key), ["lower_a", "lower_b"]);
     assert.equal(serialized.lowerVariants?.[0].activities[0].details?.openTimer, true);
     assert.equal(serialized.lowerVariants?.[1].activities[0].details?.openTimer, true);
+  });
+
+  test("pins today's approved test session to Lower B", () => {
+    assert.equal(blockOnePlan.pinnedLowerVariants?.["2026-10-25"], "lower_b");
+  });
+
+  test("keeps the automatic production publication migration in sync", () => {
+    const sql = readFileSync(path.join(process.cwd(), "supabase/migrations/20261025190000_publish_block_1_v7.sql"), "utf8");
+    const embedded = /\$plan\$([\s\S]+)\$plan\$::jsonb/.exec(sql)?.[1];
+    assert.ok(embedded, "missing embedded program JSON");
+    assert.deepEqual(JSON.parse(embedded), blockOnePlan);
   });
 
   test("assembles guidance from one shared map and locks every lower-body choice", () => {
@@ -78,6 +91,7 @@ describe("versioned Block 1 program content", () => {
     assert.ok(activity(lowerBBlock, "hanging_leg_raise"));
     assert.ok(activity(lowerBBlock, "bulgarian_to_elevated_cossack"));
     assert.ok(activity(lowerBBlock, "suitcase_carry"));
+    assert.equal(activity(lowerABlock, "pallof_press"), undefined);
     for (const block of [lowerABlock, lowerBBlock]) {
       for (const lowerActivity of block.activities) assert.doesNotMatch(lowerActivity.name.toLowerCase(), /\bor\b/);
     }

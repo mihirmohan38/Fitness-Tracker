@@ -13,6 +13,7 @@
     "db:init": "node --import tsx src/db/init.ts",
     "db:demo": "node --import tsx src/db/demo-seed.ts",
     "db:migrate:production": "node --import tsx src/db/production-migrate.ts",
+    "db:generate:program-migration": "node --import tsx scripts/generate-program-publication.ts",
     "db:publish:production": "node --import tsx src/db/production-seed.ts",
     "db:seed": "node --import tsx src/db/seed.ts",
     "db:generate": "drizzle-kit generate",

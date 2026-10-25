@@ -26,10 +26,11 @@ function configuredBaseUrl(): URL {
   return url;
 }
 
-async function applyMigrations(sql: Sql): Promise<void> {
+async function applyMigrations(sql: Sql, includeProgramPublications: boolean): Promise<void> {
   const directory = path.join(process.cwd(), "supabase", "migrations");
   const filenames = (await readdir(directory))
     .filter((filename) => filename.endsWith(".sql"))
+    .filter((filename) => includeProgramPublications || !filename.includes("_publish_"))
     .sort();
 
   if (filenames.length === 0) {
@@ -53,6 +54,7 @@ export function hasPostgresTestDatabase(): boolean {
  */
 export async function withIsolatedPostgres<T>(
   run: (context: { connectionString: string; sql: Sql }) => Promise<T>,
+  options: { includeProgramPublications?: boolean } = {},
 ): Promise<T> {
   const baseUrl = configuredBaseUrl();
   const databaseName = `${databasePrefix}${process.pid}_${randomBytes(6).toString("hex")}`;
@@ -78,7 +80,7 @@ export async function withIsolatedPostgres<T>(
       connect_timeout: 10,
       onnotice: () => undefined,
     });
-    await applyMigrations(sql);
+    await applyMigrations(sql, options.includeProgramPublications ?? false);
     return await run({ connectionString: isolatedUrl.toString(), sql });
   } finally {
     if (sql) await sql.end({ timeout: 5 });

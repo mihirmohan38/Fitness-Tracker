@@ -183,6 +183,12 @@ describe("Block 1 data and evidence contracts", () => {
     assert.equal(third.mainBlock?.blockKey, "lower_b");
   });
 
+  test("pins the first v7 test exposure to Lower B", () => {
+    const today = getToday("2026-10-25", db);
+    assert.equal(today.mainBlock?.blockKey, "lower_b");
+    assert.equal(today.mainBlock?.name, "Lower B");
+  });
+
   test("preserves Friday's run prescription when replaced by padel", () => {
     const friday = getToday("2026-09-11", db);
     assert.equal(friday.mainBlock?.blockKey, "easy_run");

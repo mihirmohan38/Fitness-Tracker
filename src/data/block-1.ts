@@ -24,6 +24,7 @@ export interface BlockOnePlan {
   calibrationWeeks: number[];
   schedule: Record<string, PlanBlock[]>;
   lowerAlternation: { first: string; nextAfterCompletedSession: string[] };
+  pinnedLowerVariants?: Record<string, "lower_a" | "lower_b">;
   lowerVariants?: PlanBlock[];
 }
 
@@ -118,7 +119,7 @@ export const lowerABlock: PlanBlock = {
   kind: "strength",
   category: "main",
   required: true,
-  estimatedMinutes: 85,
+  estimatedMinutes: 80,
   summary: "Box jumps, hack squats, pistols, unilateral hinges and trunk strength",
   activities: [
     genericWarmupActivity,
@@ -130,7 +131,6 @@ export const lowerABlock: PlanBlock = {
     { ...exercise("seated_leg_curl", "Seated leg curl", 2, [8, 12]), restSeconds: 90 },
     { ...exercise("seated_calf_raise", "Seated calf raise", 2, [10, 15]), restSeconds: 90 },
     { ...exercise("long_lever_copenhagen", "Long-lever Copenhagen plank", 2, undefined, { perSide: true }), loadReference: { mode: "bodyweight", label: "Bodyweight" }, durationSeconds: { min: 10, max: 20 }, restSeconds: 60 },
-    { ...exercise("pallof_press", "Pallof press", 2, [6, 10], { perSide: true }), restSeconds: 60 },
   ],
 };
 
@@ -318,14 +318,15 @@ const handstandClass: PlanBlock = {
 };
 
 export const blockOnePlan: BlockOnePlan = {
-  id: "block-1-2026-10-25-v6",
+  id: "block-1-2026-10-25-v7",
   name: "Block 1",
-  version: "2026-10-25.v6",
+  version: "2026-10-25.v7",
   startsOn: "2026-09-06",
   totalWeeks: 12,
   timezone: "America/Chicago",
   calibrationWeeks: [1, 2],
   lowerAlternation: { first: "lower_a", nextAfterCompletedSession: ["lower_b", "lower_a"] },
+  pinnedLowerVariants: { "2026-10-25": "lower_b" },
   lowerVariants: [lowerABlock, lowerBBlock],
   schedule: {
     monday: [upperA, handstandFive, flexibilityBlock],

@@ -50,6 +50,7 @@ import {
   movableDates,
   originForDate,
   parseWeekMapping,
+  pinnedLowerVariant,
   resolvedBlocksForDate,
   preserveLowerIdentity,
   dayBlocks,
@@ -142,7 +143,8 @@ function resolvedPlan(db: TrainingDatabase, plan: BlockOnePlan, date: string, ma
   const weekStart = weekStartForDate(plan, date);
   const saved = mapping ?? readMapping(db, plan, weekStart).mapping;
   const origin = movableDates(weekStart).includes(date) ? originForDate(weekStart, date, saved) : null;
-  const lower = origin?.lowerVariant ?? lowerKeyForDate(db, origin?.originDate ?? date);
+  const lowerDate = origin?.originDate ?? date;
+  const lower = origin?.lowerVariant ?? pinnedLowerVariant(plan, lowerDate) ?? lowerKeyForDate(db, lowerDate);
   return resolvedBlocksForDate(weekStart, date, saved, lower, plan);
 }
 
@@ -505,7 +507,7 @@ function bundleRows(db: TrainingDatabase, date: string, mapping: WeekMapping, pl
   const weekStart = weekStartForDate(plan, date);
   const origin = originForDate(weekStart, date, mapping);
   const concrete = calendarDayName(origin.originDate) === "Sunday" && !origin.lowerVariant
-    ? { ...origin, lowerVariant: lowerKeyForDate(db, origin.originDate) }
+    ? { ...origin, lowerVariant: pinnedLowerVariant(plan, origin.originDate) ?? lowerKeyForDate(db, origin.originDate) }
     : origin;
   const keys = new Set(bundleBlocks(concrete, plan).map((block) => block.key));
   return db.select({ block: blocks }).from(blocks).innerJoin(days, eq(days.id, blocks.dayId)).where(eq(days.date, date)).all()
@@ -548,7 +550,7 @@ function weekSchedule(
     const origin = isMovable ? originForDate(weekStart, date, state.mapping) : null;
     const pinnedLower = origin && calendarDayName(origin.originDate) === "Sunday" ? persistedLowerForDate(db, date) : null;
     const concreteOrigin: BundleOrigin | null = origin && calendarDayName(origin.originDate) === "Sunday"
-      ? { ...origin, lowerVariant: pinnedLower ?? origin.lowerVariant ?? lowerKeyForDate(db, origin.originDate) }
+      ? { ...origin, lowerVariant: pinnedLower ?? origin.lowerVariant ?? pinnedLowerVariant(plan, origin.originDate) ?? lowerKeyForDate(db, origin.originDate) }
       : origin;
     const bundle = concreteOrigin ? bundleBlocks(concreteOrigin, plan) : [];
     const main = bundle.find((block) => block.category === "main") ?? bundle[0];
@@ -662,7 +664,7 @@ export function adjustWeek(
       for (const date of [input.fromDate, input.toDate]) {
         const origin = expanded[date];
         if (calendarDayName(origin.originDate) === "Sunday" && !origin.lowerVariant) {
-          expanded[date] = { ...origin, lowerVariant: lowerKeyForDate(db, origin.originDate) };
+          expanded[date] = { ...origin, lowerVariant: pinnedLowerVariant(plan, origin.originDate) ?? lowerKeyForDate(db, origin.originDate) };
         }
       }
       previous = compactMapping(input.weekStart, expanded);
