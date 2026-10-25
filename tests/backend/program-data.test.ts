@@ -21,8 +21,8 @@ function activity(block: PlanBlock, key: string) {
 
 describe("versioned Block 1 program content", () => {
   test("uses a distinct immutable identity for the lower-body revision", () => {
-    assert.equal(blockOnePlan.id, "block-1-2026-10-25-v5");
-    assert.equal(blockOnePlan.version, "2026-10-25.v5");
+    assert.equal(blockOnePlan.id, "block-1-2026-10-25-v6");
+    assert.equal(blockOnePlan.version, "2026-10-25.v6");
     assert.equal(blockOnePlan.startsOn, "2026-09-06");
     assert.equal(blockOnePlan.totalWeeks, 12);
   });

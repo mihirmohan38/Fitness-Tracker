@@ -318,9 +318,9 @@ const handstandClass: PlanBlock = {
 };
 
 export const blockOnePlan: BlockOnePlan = {
-  id: "block-1-2026-10-25-v5",
+  id: "block-1-2026-10-25-v6",
   name: "Block 1",
-  version: "2026-10-25.v5",
+  version: "2026-10-25.v6",
   startsOn: "2026-09-06",
   totalWeeks: 12,
   timezone: "America/Chicago",

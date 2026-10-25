@@ -1,8 +1,8 @@
-# Block 1 v5 — strength plus athletic lower-body test
+# Block 1 v6 — strength plus athletic lower-body test
 
 **Status:** Approved test candidate; not yet published to production
 
-**Version:** `2026-10-25.v5` (`block-1-2026-10-25-v5`)
+**Version:** `2026-10-25.v6` (`block-1-2026-10-25-v6`)
 
 **Effective test date:** 2026-10-25
 
