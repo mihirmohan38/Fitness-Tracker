@@ -86,6 +86,64 @@ export interface PrescriptionActivity {
   guidance?: ExerciseGuidance;
 }
 
+export interface PlanBlockSnapshot {
+  key: string;
+  name: string;
+  kind: string;
+  category: BlockCategory;
+  required: boolean;
+  estimatedMinutes: number;
+  summary: string;
+  setupNotes?: string;
+  activities: PrescriptionActivity[];
+}
+
+export type DayWorkoutProvenance =
+  | { kind: "prescribed" }
+  | { kind: "added"; changedAt: string }
+  | {
+      kind: "replacement";
+      replacedBlockKey: string;
+      replacedBlockName: string;
+      changedAt: string;
+    };
+
+export interface DayWorkoutSlot {
+  slotId: string;
+  original: PlanBlockSnapshot | null;
+  effective: PlanBlockSnapshot;
+  countsTowardRequired: boolean;
+  provenance: DayWorkoutProvenance;
+}
+
+export interface DayPrescriptionChange {
+  type: "replace" | "add" | "remove_added" | "restore";
+  slotId: string;
+  changedAt: string;
+  previousBlock?: PlanBlockSnapshot;
+}
+
+export interface DayWorkoutPrescription {
+  schemaVersion: 1;
+  sourceProgram: { id: string; version: string };
+  date: string;
+  slots: DayWorkoutSlot[];
+  changes: DayPrescriptionChange[];
+}
+
+export type DayWorkoutOperation =
+  | { type: "replace"; slotId: string; workoutKey: string }
+  | { type: "add"; workoutKey: string }
+  | { type: "remove_added"; slotId: string }
+  | { type: "restore"; slotId: string };
+
+export interface DayWorkoutMutationInput {
+  expectedRevision: number;
+  operation: DayWorkoutOperation;
+}
+
+export type WorkoutLibraryEntry = PlanBlockSnapshot;
+
 export interface ExerciseGuidance {
   cues: string[];
   video?: { title: string; source: string; url: string; startSeconds?: number };
@@ -216,6 +274,8 @@ export interface TrainingBlock {
   prescriptionRevision?: number;
   exerciseMemory?: Record<string, ExerciseMemory>;
   exerciseLibrary?: PrescriptionActivity[];
+  daySlotId: string;
+  dayProvenance: DayWorkoutProvenance;
   schedule: {
     role: "movable_bundle" | "date_bound" | "fixed_event";
     plannedDate: string;
@@ -245,6 +305,9 @@ export interface TodayResponse {
   optionalBlocks: TrainingBlock[];
   completedBlocks: TrainingBlock[];
   weekSchedule: WeekScheduleResponse;
+  dayWorkoutPrescription: DayWorkoutPrescription | null;
+  dayWorkoutRevision: number;
+  workoutLibrary: WorkoutLibraryEntry[];
 }
 
 export interface BlockMutationInput {
@@ -349,7 +412,7 @@ export interface WeekScheduleDay {
     reason: "daily" | "fixed_event" | "linked_check_in";
   }>;
   canSwap: boolean;
-  unavailableReason: null | "past_or_today" | "fixed_day" | "bundle_started";
+  unavailableReason: null | "past_or_today" | "fixed_day" | "day_edited" | "bundle_started";
 }
 
 export interface WeekScheduleResponse {
@@ -362,7 +425,7 @@ export interface WeekScheduleResponse {
   undo: null | {
     dates: [string, string];
     canUndo: boolean;
-    unavailableReason: null | "past_or_today" | "bundle_started";
+    unavailableReason: null | "past_or_today" | "day_edited" | "bundle_started";
   };
 }
 

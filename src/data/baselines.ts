@@ -23,21 +23,6 @@ export function noBaseline(): ExerciseBaseline {
 }
 
 export const evidenceBaselines = {
-  back_squat: {
-    status: "available",
-    basis: "plan_reference",
-    label: "Suggested start: 135 lb",
-    suggested: { ...emptySuggested, loadMode: "external_weight", loadValue: 135, loadUnit: "lb" },
-    observed: null,
-    provenance: {
-      sourcePath: "docs/PROGRAM-BLOCK-1.md",
-      sourceLine: 27,
-      sourceDate: null,
-      sourceSetId: null,
-      evidenceKind: "calibration_reference",
-      confidence: "high",
-    },
-  },
   band_assisted_high_pull: {
     status: "available",
     basis: "plan_reference",

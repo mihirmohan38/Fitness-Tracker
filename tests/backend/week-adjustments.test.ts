@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, test } from "node:test";
 import { closeDatabase, createDatabase, type TrainingDatabase } from "@/db/client";
 import { migrate } from "@/db/migrate";
 import { seed } from "@/db/seed";
-import { adjustWeek, existingDates, getBlock, getExport, getHistory, getToday, getWeekSchedule, mutateBlock, writeActivity, writeSet } from "@/lib/server/training-data";
+import { adjustWeek, existingDates, getBlock, getExport, getHistory, getToday, getWeekSchedule, mutateBlock, mutateDayWorkouts, writeActivity, writeSet } from "@/lib/server/training-data";
 import { StaleWeekError } from "@/lib/server/api";
 import { expandedMapping, parseWeekMapping } from "@/lib/week-schedule";
 
@@ -110,6 +110,20 @@ describe("bounded week adjustments", () => {
     writeSet({ blockId: upper.id, exerciseKey: "incline_dumbbell_press", setNumber: 1, loadMode: "external_weight", loadValue: 20, loadUnit: "kg", reps: 8, completed: true }, db);
     assert.equal(getWeekSchedule(WEEK, db, TODAY).undo?.canUndo, false);
     assert.throws(() => adjustWeek({ action: "undo", weekStart: WEEK, expectedRevision: 1 }, db, TODAY), /training started or was recorded/);
+  });
+
+  test("an active one-day workout edit locks week swaps until it is removed", () => {
+    const edited = mutateDayWorkouts("2026-09-09", { expectedRevision: 0, operation: { type: "add", workoutKey: "upper_a" } }, db, TODAY);
+    const added = edited.optionalBlocks.find((block) => block.blockKey === "upper_a")!;
+    const day = getWeekSchedule(WEEK, db, TODAY).days.find((item) => item.date === "2026-09-09")!;
+    assert.equal(day.canSwap, false);
+    assert.equal(day.unavailableReason, "day_edited");
+    assert.throws(() => adjustWeek({ action: "swap", weekStart: WEEK, fromDate: "2026-09-09", toDate: "2026-09-10", expectedRevision: 0 }, db, TODAY), /one-day workout edit/);
+
+    const restored = mutateDayWorkouts("2026-09-09", { expectedRevision: 1, operation: { type: "remove_added", slotId: added.daySlotId } }, db, TODAY);
+    assert.equal(restored.dayWorkoutPrescription, null);
+    assert.equal(getWeekSchedule(WEEK, db, TODAY).days.find((item) => item.date === "2026-09-09")!.canSwap, true);
+    assert.equal(adjustWeek({ action: "swap", weekStart: WEEK, fromDate: "2026-09-09", toDate: "2026-09-10", expectedRevision: 0 }, db, TODAY).schedule.revision, 1);
   });
 
   test("pins a moved Lower variant and advances only after completion", () => {

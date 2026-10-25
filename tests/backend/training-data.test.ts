@@ -81,9 +81,9 @@ describe("Block 1 data and evidence contracts", () => {
     assert.equal(monday.mainBlock!.actual.sets.length, 0);
 
     const sunday = getToday("2026-09-06", db);
-    const squat = sunday.mainBlock!.prescription.activities.find((activity) => activity.key === "back_squat")!;
-    assert.equal(squat.baseline?.suggested.loadValue, 135);
-    assert.equal(squat.baseline?.suggested.loadUnit, "lb");
+    const squat = sunday.mainBlock!.prescription.activities.find((activity) => activity.key === "hack_squat")!;
+    assert.equal(squat.name, "Hack squat");
+    assert.equal(squat.baseline?.status, "missing");
 
     const thursday = getToday("2026-09-10", db);
     const incline = thursday.mainBlock!.prescription.activities.find((activity) => activity.key === "incline_dumbbell_press")!;
@@ -254,7 +254,7 @@ describe("Block 1 data and evidence contracts", () => {
     const sunday = getToday("2026-09-06", db);
     const unilateral = writeSet({
       blockId: sunday.mainBlock!.id,
-      exerciseKey: "single_leg_rdl",
+      exerciseKey: "supported_single_leg_rdl",
       setNumber: 1,
       loadMode: "external_weight",
       loadValue: 24,
@@ -338,19 +338,19 @@ describe("Block 1 data and evidence contracts", () => {
   });
 
   test("uses Sunday–Saturday program boundaries and clips report sessions without changing the requested range", () => {
-    const lastDay = getToday("2026-10-17", db);
+    const lastDay = getToday("2026-11-28", db);
     assert.equal(lastDay.dayName, "Saturday");
-    assert.equal(lastDay.program.weekNumber, 6);
-    assert.throws(() => getToday("2026-10-18", db), /outside the active Block 1 range/);
+    assert.equal(lastDay.program.weekNumber, 12);
+    assert.throws(() => getToday("2026-11-29", db), /outside the active Block 1 range/);
 
     const leading = getWeeklyReport("2026-09-05", "2026-09-11", db);
     assert.deepEqual(leading.range, { from: "2026-09-05", to: "2026-09-11" });
     assert.equal(leading.sessions[0].date, "2026-09-06");
     assert.equal(leading.sessions.length, 6);
 
-    const trailing = getWeeklyReport("2026-10-11", "2026-10-18", db);
-    assert.deepEqual(trailing.range, { from: "2026-10-11", to: "2026-10-18" });
-    assert.equal(trailing.sessions.at(-1)?.date, "2026-10-17");
+    const trailing = getWeeklyReport("2026-11-22", "2026-11-29", db);
+    assert.deepEqual(trailing.range, { from: "2026-11-22", to: "2026-11-29" });
+    assert.equal(trailing.sessions.at(-1)?.date, "2026-11-28");
     assert.equal(trailing.sessions.length, 7);
   });
 });

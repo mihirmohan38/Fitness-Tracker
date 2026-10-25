@@ -65,15 +65,16 @@ export function draftFor(activity: PrescriptionActivity, set?: SetEntry): SetDra
   };
 }
 export function carryDraft(previous: SetDraft, number: number): SetDraft {
-  return { ...previous, id: undefined, rir: "", done: false, touched: false, note: "", variation: "", seconds: "", leftSeconds: "", rightSeconds: "", quality: "", contactHeight: "", distance: "", source: `Carried from set ${number}`, repSource: "Previous set reps" };
+  return { ...previous, id: undefined, rir: "", done: false, touched: false, note: "", variation: "", seconds: "", leftSeconds: "", rightSeconds: "", quality: "", contactHeight: "", distance: "", source: `Carried from set ${number}`, repSource: "Previous set reps", loadAnchor: undefined };
 }
 export function preloadDraft(activity: PrescriptionActivity, setNumber: number, memory?: ExerciseMemory, existing?: SetDraft, previous?: SetDraft): SetDraft {
   if (existing?.done || existing?.touched) return existing;
+  if (previous?.done) return carryDraft(previous, setNumber - 1);
   // A legacy single-set baseline is evidence, not a position-specific preload.
   const base = draftFor(activity.baseline?.basis === "logged_actual" ? { ...activity, baseline: undefined } : activity);
   const historical = memory?.lastExposure?.sets.find((set) => set.setNumber === setNumber && set.loadMode === base.loadMode);
   if (historical) return { ...base, loadMode: historical.loadMode, load: str(historical.loadValue), unit: historical.loadUnit ?? base.unit, band: historical.bandLabel ?? "", reps: str(historical.reps), left: str(historical.leftReps), right: str(historical.rightReps), source: `Last workout · set ${setNumber}`, repSource: "Previous reps" };
-  return previous?.done ? carryDraft(previous, setNumber - 1) : base;
+  return base;
 }
 export function mergeSet(block: TrainingBlock, set: SetEntry): TrainingBlock {
   const sets = block.actual.sets.filter((row) => row.id !== set.id && !(row.blockId === set.blockId && row.exerciseKey === set.exerciseKey && row.setNumber === set.setNumber));

@@ -16,30 +16,25 @@ export const exerciseGuidance: Readonly<Record<string, ExerciseGuidance>> = {
       "Land under the hips.",
     ],
   },
-  back_squat: {
+  box_jump: {
     cues: [
-      "Brace before descending.",
-      "Keep the bar balanced over mid-foot.",
-      "Drive up through the whole foot.",
-    ],
-    video: {
-      title: "How to Perform A Back Squat",
-      source: "Squat University",
-      url: "https://www.youtube.com/watch?v=7v_V6xiA_AA",
-    },
-  },
-  single_leg_rdl: {
-    cues: [
-      "Keep the standing foot planted.",
-      "Reach the free leg behind you as the hips hinge.",
-      "Keep the load close to the standing leg.",
+      "Jump with maximum intent from a stable start.",
+      "Land quietly with the knees tracking over the feet.",
+      "Stop the set when jump height or landing quality drops.",
     ],
   },
-  farmer_carry: {
+  hack_squat: {
     cues: [
-      "Stand tall before walking.",
-      "Keep the loads beside the hips.",
-      "Use short, even steps.",
+      "Keep the pelvis and lower back supported by the pad.",
+      "Descend only through a symptom-free range.",
+      "Drive through the whole foot without bouncing at the bottom.",
+    ],
+  },
+  supported_single_leg_rdl: {
+    cues: [
+      "Use one hand for support and keep the hips square.",
+      "Reach the free leg back as the standing hip folds.",
+      "Stop the range before the pelvis rotates or the back reacts.",
     ],
   },
   broad_jump: {
@@ -56,11 +51,11 @@ export const exerciseGuidance: Readonly<Record<string, ExerciseGuidance>> = {
       "Hold the landing before the next rep.",
     ],
   },
-  rdl: {
+  hanging_leg_raise: {
     cues: [
-      "Soften the knees and push the hips back.",
-      "Keep the bar close to the legs.",
-      "Stand tall by driving the hips forward.",
+      "Begin from a still active hang.",
+      "Curl the pelvis upward instead of only lifting the thighs.",
+      "Lower without swinging.",
     ],
   },
   pistol_squat: {
@@ -68,6 +63,27 @@ export const exerciseGuidance: Readonly<Record<string, ExerciseGuidance>> = {
       "Keep the working foot planted.",
       "Reach the free leg forward.",
       "Stand through the whole working foot.",
+    ],
+  },
+  bulgarian_to_elevated_cossack: {
+    cues: [
+      "Complete the split squat before beginning the pivot.",
+      "Turn the hips and feet together instead of twisting the lower back.",
+      "Control the Cossack into the elevated working leg.",
+    ],
+  },
+  long_lever_copenhagen: {
+    cues: [
+      "Support the top ankle and keep both knees extended.",
+      "Keep the ribs, pelvis and legs in one straight line.",
+      "Stop if the pelvis sags or the groin pinches.",
+    ],
+  },
+  pallof_press: {
+    cues: [
+      "Stack the ribs over the pelvis before pressing.",
+      "Press straight out without letting the torso rotate.",
+      "Return under control while keeping the hips still.",
     ],
   },
   standing_calf_raise: {

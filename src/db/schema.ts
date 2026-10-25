@@ -16,6 +16,8 @@ export const days = sqliteTable(
     date: text("date").notNull(),
     programId: text("program_id").notNull().references(() => programs.id),
     note: text("note"),
+    workoutPrescriptionJson: text("workout_prescription_json"),
+    workoutPrescriptionRevision: integer("workout_prescription_revision").notNull().default(0),
   },
   (table) => [uniqueIndex("days_date_unique").on(table.date), index("days_date_idx").on(table.date)],
 );

@@ -108,3 +108,14 @@ export const weekAdjustmentSchema = z.discriminatedUnion("action", [
     expectedRevision: z.number().int().nonnegative(),
   }),
 ]);
+
+const workoutKey = z.string().trim().min(1).max(120);
+export const dayWorkoutMutationSchema = z.object({
+  expectedRevision: z.number().int().nonnegative(),
+  operation: z.discriminatedUnion("type", [
+    z.object({ type: z.literal("replace"), slotId, workoutKey }).strict(),
+    z.object({ type: z.literal("add"), workoutKey }).strict(),
+    z.object({ type: z.literal("remove_added"), slotId }).strict(),
+    z.object({ type: z.literal("restore"), slotId }).strict(),
+  ]),
+}).strict();

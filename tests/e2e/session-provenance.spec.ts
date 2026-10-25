@@ -47,6 +47,8 @@ const block: TrainingBlock = {
     changes: [],
   },
   prescriptionRevision: 3,
+  daySlotId: "upper_a",
+  dayProvenance: { kind: "prescribed" },
   schedule: { role: "movable_bundle", plannedDate: "2026-09-07", scheduledDate: "2026-09-07", adjusted: false },
 };
 

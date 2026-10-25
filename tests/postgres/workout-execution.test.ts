@@ -96,7 +96,7 @@ test("Postgres writes commit snapshots and deltas without post-commit hydration"
     const retry = await writeSet(input, repository); assert.equal(retry.set.id, first.set.id);
     const warmup = await writeActivity({ blockId: id, activityKey: "warmup", status: "complete", durationSeconds: 60 }, repository);
     assert.equal("block" in warmup, false); assert.equal(statements.at(-1), "commit");
-    const replacement = await modifyPrescription(id, { expectedRevision: 0, operation: { type: "replace", slotId: "bench_press", exerciseKey: "back_squat", prescription: { sets: { min: 2, max: 2 } } } }, repository);
+    const replacement = await modifyPrescription(id, { expectedRevision: 0, operation: { type: "replace", slotId: "bench_press", exerciseKey: "hack_squat", prescription: { sets: { min: 2, max: 2 } } } }, repository);
     assert.equal(replacement.prescriptionRevision, 1); assert.equal(statements.at(-1), "commit");
     const before = await snapshot(sql);
     await assert.rejects(modifyPrescription(id, { expectedRevision: 0, operation: { type: "skip", slotId: "bench_press" } }, { sql }), /another tab/);
@@ -108,7 +108,7 @@ test("Postgres writes commit snapshots and deltas without post-commit hydration"
     assert.ok(statements.findIndex((statement) => statement.includes("from blocks")) < statements.findIndex((statement) => statement.includes("select * from sets") && statement.includes("for update")));
     const edited = await writeActivity({ id: warmup.activity.id, blockId: id, activityKey: "warmup", status: "partial" }, { sql });
     assert.equal(edited.activity.completedAt, warmup.activity.completedAt);
-    assert.equal((await getBlock(id, { sql })).block.sessionPrescription!.slots.find((slot) => slot.slotId === "bench_press")!.effective.key, "back_squat");
+    assert.equal((await getBlock(id, { sql })).block.sessionPrescription!.slots.find((slot) => slot.slotId === "bench_press")!.effective.key, "hack_squat");
   });
 });
 
