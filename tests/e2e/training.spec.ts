@@ -37,6 +37,16 @@ test('Monday Today separates preview from direct start and requires daily flexib
   expect((await readBlock(request, monday, 'upper_a')).status).toBe('in_progress');
 });
 
+test('Today continues the active regimen after the nominal program end', async ({ page }) => {
+  await openTrainingDay(page, '2026-11-30');
+
+  await expect(page.getByText('Week 13 · Continuing program', { exact: true })).toBeVisible();
+  await expect(page.getByLabel('Training focus', { exact: true })).toHaveText('Upper');
+  await expect(page.getByRole('button', { name: 'Start Upper A', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Monday, Nov 30 · Upper', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: 'Next week', exact: true })).toBeEnabled();
+});
+
 test('desktop navigation stays read-only and has no out-of-scope product surfaces', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await freezeClock(page);

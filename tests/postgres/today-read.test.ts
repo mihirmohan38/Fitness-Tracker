@@ -126,3 +126,29 @@ test("Today is three read-only queries before and after materialization", {
     assert.equal(bench?.baseline?.suggested.loadValue, 145);
   });
 });
+
+test("Today continues the active regimen after its nominal program end", {
+  skip: !hasPostgresTestDatabase(),
+}, async () => {
+  await withIsolatedPostgres(async ({ sql }) => {
+    await seedProgram(sql);
+    const before = await databaseSnapshot(sql);
+    const labels: ProductionQueryLabel[] = [];
+    const statements: string[] = [];
+
+    const today = await getToday("2026-10-19", {
+      sql: trackedSql(sql, statements),
+      onQuery: (label) => labels.push(label),
+    });
+
+    assert.equal(today.program.weekNumber, 7);
+    assert.equal(today.mainBlock?.blockKey, "upper_a");
+    assert.equal(today.weekSchedule.weekStart, "2026-10-18");
+    assert.deepEqual(labels, ["bulk-state", "current-evidence", "bulk-prior-evidence"]);
+    assertReadOnly(statements);
+    assert.equal(await databaseSnapshot(sql), before);
+
+    const started = await mutateBlock(today.mainBlock!.id, { action: "start" }, { sql });
+    assert.equal(started.mainBlock?.status, "in_progress");
+  });
+});

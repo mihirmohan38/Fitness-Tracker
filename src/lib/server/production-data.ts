@@ -400,7 +400,7 @@ export async function getToday(date: string, options?: ProductionRepositoryOptio
   const projection = await readBulkProjection(ctx, [date]);
   const plan = projectionPlanForDate(projection, date);
   const offset = calendarDaysBetween(plan.startsOn, date);
-  if (offset < 0 || offset >= plan.totalWeeks * 7) throw new Error("Date is outside the active Block 1 range.");
+  if (offset < 0) throw new Error("Date is before the active program starts.");
   const [session] = await hydrateProjectionDates(ctx, projection, [date]);
   const weekStart = weekStartForDate(plan, date);
   const weekEnd = addCalendarDays(weekStart, 6);
@@ -444,7 +444,7 @@ export async function mutateDayWorkouts(date: string, input: DayWorkoutMutationI
     if (!programRow) throw new Error("No active training program.");
     const plan = parse<BlockOnePlan>(programRow.plan_json, blockOnePlan);
     const offset = calendarDaysBetween(plan.startsOn, date);
-    if (offset < 0 || offset >= plan.totalWeeks * 7) throw new Error("Date is outside the active Block 1 range.");
+    if (offset < 0) throw new Error("Date is before the active program starts.");
 
     const dayId = `day_${date}`;
     await query(tx, "mutation")`
@@ -529,7 +529,7 @@ async function materializeBlockForMutation(ctx: Context, id: string): Promise<Ro
   if (!programRow) throw new Error("No active training program.");
   const plan = parse<BlockOnePlan>(programRow.plan_json, blockOnePlan);
   const offset = calendarDaysBetween(plan.startsOn, reference.date);
-  if (offset < 0 || offset >= plan.totalWeeks * 7) throw new Error("Block not found.");
+  if (offset < 0) throw new Error("Block not found.");
   const weekStart = weekStartForDate(plan, reference.date);
   await query(ctx, "mutation")`insert into week_adjustments (program_id,week_start,mapping_json,revision,updated_at) values (${plan.id},${weekStart}::date,'{}'::jsonb,0,now()) on conflict do nothing`;
   const [week] = await query(ctx, "mutation")`select mapping_json,previous_mapping_json,revision from week_adjustments where program_id=${plan.id} and week_start=${weekStart}::date for update` as Row[];
@@ -872,8 +872,7 @@ export async function getWeeklyReport(from: string, to: string, repository?: Pro
   const requestedDates = Array.from({ length: count + 1 }, (_, index) => addCalendarDays(from, index));
   const projection = await readBulkProjection(ctx, requestedDates);
   const plan = projection.plan ?? projectionPlanForDate(projection, requestedDates.find((date) => projection.days.has(date)) ?? from);
-  const end = addCalendarDays(plan.startsOn, plan.totalWeeks * 7 - 1);
-  const dates = requestedDates.filter((date) => projection.days.has(date) || Boolean(projection.plan && date >= plan.startsOn && date <= end));
+  const dates = requestedDates.filter((date) => projection.days.has(date) || Boolean(projection.plan && date >= plan.startsOn));
   const sessions = await hydrateProjectionDates(ctx, projection, dates);
   const requiredSummary: WeeklyReportResponse["requiredSummary"] = { not_started: 0, in_progress: 0, complete: 0, partial: 0, skipped: 0, replaced: 0, total: 0 };
   const missingCalibrationFields: WeeklyReportResponse["missingCalibrationFields"] = [];
@@ -895,7 +894,7 @@ export async function getWeeklyReport(from: string, to: string, repository?: Pro
       symptomNotes.push({ date: session.date, timing: String(entry.details.timing ?? prescription.details?.timing ?? entry.activityKey), severity: typeof entry.details.severity === "number" ? entry.details.severity : null, note: typeof entry.details.note === "string" ? entry.details.note : null });
     }
   }
-  return { range: { from, to }, program: programSummary(sessions[0] ? projectionPlanForDate(projection, sessions[0].date) : plan, sessions[0]?.date ?? (to < plan.startsOn ? plan.startsOn : end)), requiredSummary, sessions, missingCalibrationFields, symptomNotes };
+  return { range: { from, to }, program: programSummary(sessions[0] ? projectionPlanForDate(projection, sessions[0].date) : plan, sessions[0]?.date ?? (to < plan.startsOn ? plan.startsOn : to)), requiredSummary, sessions, missingCalibrationFields, symptomNotes };
 }
 
 export async function getProgram(options?: ProductionRepositoryOptions) {

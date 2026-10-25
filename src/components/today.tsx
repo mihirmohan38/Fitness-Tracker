@@ -35,7 +35,11 @@ export function Today({ initialDate }: { initialDate?: string }) {
   }
   async function skip(block: TrainingBlock) { if (busy) return; setBusy(block.id); try { const result = await request<TodayResponse>(`/api/blocks/${encodeURIComponent(block.id)}`, { action: "skip" }); setData(result); setPreview(null); } catch (reason) { setSaveError((reason as Error).message); } finally { setBusy(null); } }
   const currentData = data?.date === date ? data : null;
-  const subtitle = currentData ? `Week ${currentData.program.weekNumber} of ${currentData.program.totalWeeks}${currentData.program.isCalibration ? " · Calibration" : ""}` : "Your daily training";
+  const subtitle = currentData
+    ? currentData.program.weekNumber > currentData.program.totalWeeks
+      ? `Week ${currentData.program.weekNumber} · Continuing program`
+      : `Week ${currentData.program.weekNumber} of ${currentData.program.totalWeeks}${currentData.program.isCalibration ? " · Calibration" : ""}`
+    : "Your daily training";
   const scheduled = currentData && [currentData.mainBlock, ...currentData.laterBlocks, ...currentData.optionalBlocks, ...currentData.completedBlocks].find((block) => block?.category === "main");
   const focus = scheduled ? trainingFocus(scheduled.name) : undefined;
   const blocks = currentData ? [currentData.mainBlock, ...currentData.laterBlocks, ...currentData.optionalBlocks, ...currentData.completedBlocks].filter((block): block is TrainingBlock => Boolean(block)) : [];

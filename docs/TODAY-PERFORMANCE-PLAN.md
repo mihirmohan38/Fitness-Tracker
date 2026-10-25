@@ -63,7 +63,7 @@ Any mutation that changes the completed Lower A/B sequence and any first materia
 
 This is the target model, but it is Phase 2 because the latency fix does not depend on it. A new program publication inserts a new program row. It never edits a program referenced by an existing day.
 
-For an untouched date, select the newest published program whose effective date covers the requested date. On first action, save that program ID on `days.program_id`. Later reads of that materialized day load the saved program, not the newest program.
+For an untouched date, select the newest active program whose effective date is on or before the requested date. Its weekly schedule continues beyond the nominal duration until a newer program becomes active. On first action, save that program ID on `days.program_id`. Later reads of that materialized day load the saved program, not the newest program.
 
 This creates the desired update behavior:
 

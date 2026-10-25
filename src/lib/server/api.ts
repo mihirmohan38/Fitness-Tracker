@@ -25,6 +25,7 @@ const BAD_REQUEST_PATTERNS = [
   /must be/i,
   /only future/i,
   /past (?:training )?(?:days?|dates?) cannot be changed/i,
+  /before the active program starts/i,
   /outside the active .+ range/i,
   /not prescribed/i,
   /already started or recorded/i,

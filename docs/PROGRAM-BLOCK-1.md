@@ -27,6 +27,13 @@ The first v7 test exposure on 2026-10-25 is explicitly pinned to Lower B so the 
 
 Flexibility is a required, independent block on all seven days. Completing strength, running, or class work never completes flexibility. All flexibility entries below use the same approved two-round player, about 12 minutes; the `Later today` placement does not restrict when it can be started.
 
+The six-week duration is a nominal block length, not a hard stop. While this
+program remains active, the app continues the Sunday–Saturday schedule into
+week 7 and beyond, keeps week numbering moving forward, and allows those
+workouts to be recorded. Publishing a newer active program replaces this
+continuation for untouched dates; recorded days remain tied to their original
+program version.
+
 ## Sunday — Lower A
 
 1. Generic warm-up timer
