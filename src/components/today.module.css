@@ -54,11 +54,14 @@
 .description { max-width: 28ch; margin-top: 14px; color: var(--muted); font-size: 1rem; line-height: 1.48; }
 .metadata { margin-top: 23px; color: var(--ink); font-size: .78rem; font-weight:600; letter-spacing:.12em; text-transform: uppercase; }
 .provenance { margin-top: 9px; color: var(--muted); font-size: .77rem; }
-.actionRow { display: flex; justify-content: flex-end; margin-top: 18px; }
+.actionRow { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 16px; margin-top: 18px; }
+.dayActions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 16px; }
+.dayAction { min-height: 48px; padding: 8px 0; border-bottom: 1px solid currentColor; background: transparent; color: var(--muted); font-size: .75rem; font-weight: 650; letter-spacing: .04em; }
 .quickStart { min-width: 0; min-height: 48px; padding: 10px 15px; border: 1px solid var(--strong-line); background: transparent; color: var(--ink); font-size: .75rem; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; }
 .current .quickStart { border-color: var(--ink); }
 .emptyState { padding: 28px 0 28px 72px; color: var(--muted); }
 .emptyState h2 { color: var(--ink); }
+.saveNotice { margin: 0 0 20px; padding: 12px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); color: var(--muted); font-size: .87rem; }
 
-@media (max-width: 480px) { .today { padding: 28px 16px max(120px, calc(88px + env(safe-area-inset-bottom))); } .header { margin-bottom: 54px; } .rail { margin-left: 22px; } .block { padding-left: 60px; } .marker { left:-22px; width:44px; height:44px; } .blockContent { min-height: 160px; } .blockTopline h2 { font-size: 1.36rem; } .quickStart { padding: 9px 11px; font-size:.67rem; } }
+@media (max-width: 480px) { .today { padding: 28px 16px max(120px, calc(88px + env(safe-area-inset-bottom))); } .header { margin-bottom: 54px; } .rail { margin-left: 22px; } .block { padding-left: 60px; } .marker { left:-22px; width:44px; height:44px; } .blockContent { min-height: 160px; } .blockTopline h2 { font-size: 1.36rem; } .quickStart { padding: 9px 11px; font-size:.67rem; } .actionRow { align-items: flex-start; flex-direction: column-reverse; } }
 @media (max-width: 359px) { .today { padding-left: 16px; padding-right: 16px; } .block { padding-left: 50px; } .rail { margin-left: 18px; } .marker { left:-20px; width:40px; height:40px; } .actionRow { justify-content: flex-start; } }

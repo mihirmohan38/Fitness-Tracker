@@ -17,12 +17,18 @@ test("SQLite migrations are ordered, tracked, and safe to run again", () => {
     assert.ok(byName.has("session_prescription_json"));
     assert.equal(byName.get("prescription_revision")?.notnull, 1);
     assert.equal(byName.get("prescription_revision")?.dflt_value, "0");
+    const dayColumns = db.$client.prepare("pragma table_info(days)").all() as Array<{ name: string; notnull: number; dflt_value: string | null }>;
+    const daysByName = new Map(dayColumns.map((column) => [column.name, column]));
+    assert.ok(daysByName.has("workout_prescription_json"));
+    assert.equal(daysByName.get("workout_prescription_revision")?.notnull, 1);
+    assert.equal(daysByName.get("workout_prescription_revision")?.dflt_value, "0");
 
     const migrations = db.$client.prepare("select filename from training_log_migrations order by filename").all() as Array<{ filename: string }>;
     assert.deepEqual(migrations.map((row) => row.filename), [
       "0000_initial.sql",
       "0001_week_adjustments.sql",
       "0002_session_prescription.sql",
+      "0003_day_workout_prescription.sql",
     ]);
   } finally {
     db.$client.close();
@@ -46,6 +52,8 @@ test("SQLite upgrades a populated pre-snapshot database without losing workout e
     const block = db.$client.prepare("select session_prescription_json,prescription_revision from blocks where id=?").get("legacy-block") as { session_prescription_json: string | null; prescription_revision: number };
     const set = db.$client.prepare("select load_value,reps from sets where block_id=?").get("legacy-block") as { load_value: number; reps: number };
     assert.deepEqual(block, { session_prescription_json: null, prescription_revision: 0 });
+    const day = db.$client.prepare("select workout_prescription_json,workout_prescription_revision from days where id=?").get("legacy-day");
+    assert.deepEqual(day, { workout_prescription_json: null, workout_prescription_revision: 0 });
     assert.deepEqual(set, { load_value: 135, reps: 6 });
   } finally {
     db.$client.close();

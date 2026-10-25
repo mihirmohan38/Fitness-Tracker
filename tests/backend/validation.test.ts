@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { setWriteSchema } from "@/lib/server/validation";
+import { dayWorkoutMutationSchema, setWriteSchema } from "@/lib/server/validation";
 
 const base = {
   blockId: "2026-09-07_upper_a",
@@ -29,4 +29,12 @@ test("named bands require a nonblank label while unloaded modes do not", () => {
 
 test("rest-only updates by id remain valid", () => {
   assert.equal(setWriteSchema.safeParse({ id: 42, restSeconds: 126 }).success, true);
+});
+
+test("day workout mutations accept only revisioned discriminated operations", () => {
+  assert.equal(dayWorkoutMutationSchema.safeParse({ expectedRevision: 0, operation: { type: "add", workoutKey: "upper_a" } }).success, true);
+  assert.equal(dayWorkoutMutationSchema.safeParse({ expectedRevision: 1, operation: { type: "replace", slotId: "lower_a", workoutKey: "upper_b" } }).success, true);
+  assert.equal(dayWorkoutMutationSchema.safeParse({ expectedRevision: -1, operation: { type: "add", workoutKey: "upper_a" } }).success, false);
+  assert.equal(dayWorkoutMutationSchema.safeParse({ expectedRevision: 0, operation: { type: "add", workoutKey: "" } }).success, false);
+  assert.equal(dayWorkoutMutationSchema.safeParse({ expectedRevision: 0, operation: { type: "restore", slotId: "lower_a", workoutKey: "upper_a" } }).success, false);
 });

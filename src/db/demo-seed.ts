@@ -39,7 +39,7 @@ const demoSessions: DemoSession[] = [
     date: "2026-08-23",
     blockKey: "lower_a",
     sets: [
-      { exerciseKey: "back_squat", setNumber: 1, loadMode: "external_weight", loadValue: 165, loadUnit: "lb", reps: 3, rir: 1 },
+      { exerciseKey: "hack_squat", setNumber: 1, loadMode: "external_weight", loadValue: 165, loadUnit: "lb", reps: 3, rir: 1 },
     ],
   },
   {
@@ -67,10 +67,10 @@ const demoSessions: DemoSession[] = [
     date: "2026-08-30",
     blockKey: "lower_a",
     sets: [
-      { exerciseKey: "back_squat", setNumber: 1, loadMode: "external_weight", loadValue: 135, loadUnit: "lb", reps: 6, rir: 2 },
-      { exerciseKey: "back_squat", setNumber: 2, loadMode: "external_weight", loadValue: 145, loadUnit: "lb", reps: 5, rir: 2 },
-      { exerciseKey: "back_squat", setNumber: 3, loadMode: "external_weight", loadValue: 145, loadUnit: "lb", reps: 4, rir: 1 },
-      { exerciseKey: "back_squat", setNumber: 4, loadMode: "external_weight", loadValue: 140, loadUnit: "lb", reps: 5, rir: 1 },
+      { exerciseKey: "hack_squat", setNumber: 1, loadMode: "external_weight", loadValue: 135, loadUnit: "lb", reps: 6, rir: 2 },
+      { exerciseKey: "hack_squat", setNumber: 2, loadMode: "external_weight", loadValue: 145, loadUnit: "lb", reps: 5, rir: 2 },
+      { exerciseKey: "hack_squat", setNumber: 3, loadMode: "external_weight", loadValue: 145, loadUnit: "lb", reps: 4, rir: 1 },
+      { exerciseKey: "hack_squat", setNumber: 4, loadMode: "external_weight", loadValue: 140, loadUnit: "lb", reps: 5, rir: 1 },
     ],
   },
 ];

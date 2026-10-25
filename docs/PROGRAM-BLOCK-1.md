@@ -1,7 +1,12 @@
-# Block 1 — program transcription for the app
+# Block 1 v7 — strength plus athletic lower-body test
 
-**Status:** Program transcription with confirmed daily flexibility and timer sequence  
-**Purpose:** Seed the local app with Mihir’s real plan, not generic sample workouts  
+**Status:** Approved test candidate; not yet published to production
+
+**Version:** `2026-10-25.v7` (`block-1-2026-10-25-v7`)
+
+**Effective test date:** 2026-10-25
+
+**Purpose:** Preserve hard lower-body strength without barbell squats or bilateral RDLs while testing multiplanar control, direct trunk work, and athletic transfer.
 **Important:** If this file differs from the approved training plan, the training plan wins.
 
 ## Weekly shape
@@ -18,6 +23,8 @@
 
 Lower A and Lower B alternate only when a lower session is completed. A missed Sunday does not silently advance the sequence.
 
+The first v7 test exposure on 2026-10-25 is explicitly pinned to Lower B so the new functional session can be tested immediately. Normal completion-based alternation resumes afterward.
+
 Flexibility is a required, independent block on all seven days. Completing strength, running, or class work never completes flexibility. All flexibility entries below use the same approved two-round player, about 12 minutes; the `Later today` placement does not restrict when it can be started.
 
 The six-week duration is a nominal block length, not a hard stop. While this
@@ -31,24 +38,38 @@ program version.
 
 1. Generic warm-up timer
 2. Pogos — 3 × 10–15 seconds
-3. Countermovement jump or box jump — 4 × 3
-4. Back squat — 4 × 4–6 at about 2 RIR; calibration reference 135 lb
-5. Single-leg RDL — 3 × 6–8 per leg at about 2 RIR
-6. ATG split squat or Bulgarian split squat — 2–3 × 6–10 per leg
-7. Seated or lying leg curl — 2 × 8–12
-8. Bent-knee or seated calf raise — 2 × 10–15
-9. Farmer carry — 3 × 30–45 seconds
+3. Box jump — 4 × 3; 90 seconds rest; stop when height or landing quality drops
+4. Hack squat — 4 × 6–10 at 2 RIR; 180 seconds rest; use a symptom-free range with the back supported
+5. Pistol squat — 3 × 3–6 per leg; 120 seconds rest
+6. Supported single-leg RDL — 3 × 6–8 per leg at 2 RIR; 120 seconds rest; use hand support and stop before pelvic rotation
+7. Seated leg curl — 2 × 8–12
+8. Seated calf raise — 2 × 10–15
+9. Long-lever Copenhagen plank — 2 × 10–20 seconds per side
 
 ## Sunday — Lower B
 
 1. Generic warm-up timer
-2. Broad jump — 4 × 2–3; distance optional, clean landing more important
-3. Lateral bound — 3 × 3 per side
-4. RDL — 4 × 5–7 at about 2 RIR
-5. Pistol squat — 3 quality sets per leg
-6. Front squat or deep goblet squat — 2–3 × 6–8
-7. Standing calf raise — 2–3 × 8–15
-8. Suitcase carry — 3 × 30–45 seconds per side
+2. Broad jump — 4 × 2–3; clean landing takes priority over distance
+3. Lateral bound — 3 × 3 per side; hold every landing
+4. Hanging leg raise — 3 × 6–10; 90 seconds rest
+5. Hack squat — 3 × 8–10 at 2 RIR; 180 seconds rest; use a symptom-free range with the back supported
+6. Bulgarian split squat to elevated Cossack squat — 2 × 4 flows per side initially; 120 seconds rest
+7. Supported single-leg RDL — 3 × 6–8 per leg at 2 RIR; 120 seconds rest
+8. Standing calf raise — 2 × 10–15
+9. Long-lever Copenhagen plank — 2 × 10–20 seconds per side
+10. Suitcase carry — 2 × 30 seconds per side
+
+For one Bulgarian-to-Cossack flow, complete one Bulgarian split squat, turn the hips and feet together, perform one elevated Cossack into the bench leg, and return under control. The first exposure is bodyweight. Add a 5–10 lb plate only after the session and next morning are symptom-free.
+
+## Lower-body progression and symptom rules
+
+- Hack squat: reach the top of the rep range on every set at 2 RIR before adding load.
+- Jumps and bounds: stop a set when height, distance, speed, landing control, or symmetry clearly deteriorates.
+- Bulgarian-to-Cossack: progress from 2 × 4 to 3 × 4, then 3 × 6 per side before increasing plate load.
+- Long-lever Copenhagen: build from 10 to 20 seconds per set before adding a third set. Regress to knee-supported if the pelvis sags or the groin pinches.
+- Reduce the Cossack complex or Copenhagen volume if groin soreness lasts longer than 48 hours.
+- Stop any lower movement for increasing back pain, radiating symptoms, numbness, or weakness. Hack squat depth and single-leg RDL range remain symptom-limited.
+- Review after four completed Sundays, giving two exposures to each lower session.
 
 ## Monday — Upper A
 

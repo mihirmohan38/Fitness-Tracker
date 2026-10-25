@@ -98,6 +98,10 @@ export function originForDate(weekStart: string, scheduledDate: string, mapping:
   return mapping[scheduledDate] ?? { originDate: scheduledDate };
 }
 
+export function pinnedLowerVariant(plan: BlockOnePlan, originDate: string): LowerVariant | undefined {
+  return plan.pinnedLowerVariants?.[originDate];
+}
+
 export function compactMapping(weekStart: string, expanded: Record<string, BundleOrigin>): WeekMapping {
   const compact: WeekMapping = {};
   for (const date of movableDates(weekStart)) {

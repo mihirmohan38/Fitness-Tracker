@@ -29,22 +29,22 @@ describe("Block 1 data and evidence contracts", () => {
   });
 
   test("continues the active regimen after its nominal program end", () => {
-    const today = getToday("2026-10-19", db);
+    const today = getToday("2026-11-30", db);
 
     assert.equal(today.dayName, "Monday");
-    assert.equal(today.program.weekNumber, 7);
-    assert.equal(today.program.totalWeeks, 6);
+    assert.equal(today.program.weekNumber, 13);
+    assert.equal(today.program.totalWeeks, 12);
     assert.equal(today.program.isCalibration, false);
     assert.equal(today.mainBlock?.blockKey, "upper_a");
-    assert.equal(today.weekSchedule.weekStart, "2026-10-18");
+    assert.equal(today.weekSchedule.weekStart, "2026-11-29");
 
     const started = mutateBlock(today.mainBlock!.id, { action: "start" }, db);
-    assert.equal(started.mainBlock?.id, "2026-10-19_upper_a");
+    assert.equal(started.mainBlock?.id, "2026-11-30_upper_a");
     assert.equal(started.mainBlock?.status, "in_progress");
 
-    const review = getWeeklyReport("2026-10-18", "2026-10-24", db);
+    const review = getWeeklyReport("2026-11-29", "2026-12-05", db);
     assert.equal(review.sessions.length, 7);
-    assert.equal(review.program.weekNumber, 7);
+    assert.equal(review.program.weekNumber, 13);
   });
 
   test("Today stays read-only until the first explicit workout action", () => {
@@ -100,9 +100,9 @@ describe("Block 1 data and evidence contracts", () => {
     assert.equal(monday.mainBlock!.actual.sets.length, 0);
 
     const sunday = getToday("2026-09-06", db);
-    const squat = sunday.mainBlock!.prescription.activities.find((activity) => activity.key === "back_squat")!;
-    assert.equal(squat.baseline?.suggested.loadValue, 135);
-    assert.equal(squat.baseline?.suggested.loadUnit, "lb");
+    const squat = sunday.mainBlock!.prescription.activities.find((activity) => activity.key === "hack_squat")!;
+    assert.equal(squat.name, "Hack squat");
+    assert.equal(squat.baseline?.status, "missing");
 
     const thursday = getToday("2026-09-10", db);
     const incline = thursday.mainBlock!.prescription.activities.find((activity) => activity.key === "incline_dumbbell_press")!;
@@ -202,6 +202,12 @@ describe("Block 1 data and evidence contracts", () => {
     assert.equal(third.mainBlock?.blockKey, "lower_b");
   });
 
+  test("pins the first v7 test exposure to Lower B", () => {
+    const today = getToday("2026-10-25", db);
+    assert.equal(today.mainBlock?.blockKey, "lower_b");
+    assert.equal(today.mainBlock?.name, "Lower B");
+  });
+
   test("preserves Friday's run prescription when replaced by padel", () => {
     const friday = getToday("2026-09-11", db);
     assert.equal(friday.mainBlock?.blockKey, "easy_run");
@@ -273,7 +279,7 @@ describe("Block 1 data and evidence contracts", () => {
     const sunday = getToday("2026-09-06", db);
     const unilateral = writeSet({
       blockId: sunday.mainBlock!.id,
-      exerciseKey: "single_leg_rdl",
+      exerciseKey: "supported_single_leg_rdl",
       setNumber: 1,
       loadMode: "external_weight",
       loadValue: 24,
@@ -357,21 +363,21 @@ describe("Block 1 data and evidence contracts", () => {
   });
 
   test("uses Sunday–Saturday boundaries and continues report sessions after the nominal program end", () => {
-    const lastDay = getToday("2026-10-17", db);
+    const lastDay = getToday("2026-11-28", db);
     assert.equal(lastDay.dayName, "Saturday");
-    assert.equal(lastDay.program.weekNumber, 6);
-    const continued = getToday("2026-10-18", db);
+    assert.equal(lastDay.program.weekNumber, 12);
+    const continued = getToday("2026-11-29", db);
     assert.equal(continued.dayName, "Sunday");
-    assert.equal(continued.program.weekNumber, 7);
+    assert.equal(continued.program.weekNumber, 13);
 
     const leading = getWeeklyReport("2026-09-05", "2026-09-11", db);
     assert.deepEqual(leading.range, { from: "2026-09-05", to: "2026-09-11" });
     assert.equal(leading.sessions[0].date, "2026-09-06");
     assert.equal(leading.sessions.length, 6);
 
-    const trailing = getWeeklyReport("2026-10-11", "2026-10-18", db);
-    assert.deepEqual(trailing.range, { from: "2026-10-11", to: "2026-10-18" });
-    assert.equal(trailing.sessions.at(-1)?.date, "2026-10-18");
+    const trailing = getWeeklyReport("2026-11-22", "2026-11-29", db);
+    assert.deepEqual(trailing.range, { from: "2026-11-22", to: "2026-11-29" });
+    assert.equal(trailing.sessions.at(-1)?.date, "2026-11-29");
     assert.equal(trailing.sessions.length, 8);
   });
 });

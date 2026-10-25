@@ -1,16 +1,18 @@
 /** Direct Postgres implementation for hosted deployments. */
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { randomUUID } from "node:crypto";
 import type { Sql } from "postgres";
 
-import { blockOneMovementPolicy, blockOnePlan, type BlockOnePlan } from "@/data/block-1";
-import type { ActivityEntry, ActivityWriteInput, ActivityWriteResponse, BlockMutationInput, BlockStatus, ExerciseBaseline, HistoryDay, HistoryResponse, ProgramSummary, SetEntry, SetWriteInput, SetWriteResponse, TodayResponse, TrainingBlock, WeekAdjustmentInput, WeekAdjustmentResponse, WeekScheduleDay, WeekScheduleResponse, WeeklyReportResponse } from "@/lib/contracts";
-import { StaleWeekError } from "@/lib/server/api";
+import { blockOneMovementPolicy, blockOnePlan, type BlockOnePlan, type PlanBlock } from "@/data/block-1";
+import type { ActivityEntry, ActivityWriteInput, ActivityWriteResponse, BlockMutationInput, BlockStatus, DayWorkoutMutationInput, DayWorkoutPrescription, DayWorkoutProvenance, ExerciseBaseline, HistoryDay, HistoryResponse, ProgramSummary, SetEntry, SetWriteInput, SetWriteResponse, TodayResponse, TrainingBlock, WeekAdjustmentInput, WeekAdjustmentResponse, WeekScheduleDay, WeekScheduleResponse, WeeklyReportResponse } from "@/lib/contracts";
+import { StaleDayError, StaleWeekError } from "@/lib/server/api";
 import { createProductionDatabase, type ProductionQuerySql, type ProductionRootSql } from "@/lib/server/production-database";
+import { applyDayWorkoutOperation, createDayWorkoutPrescription, parseDayWorkoutPrescription, programWorkoutLibrary, resolvedDaySlots } from "./day-prescription";
 import { applySessionOperation, createSessionPrescription, parseSessionPrescription, programExerciseLibrary, requiredSessionChangesComplete, snapshotActivity, WorkoutConflictError, PrescriptionValidationError } from "./session-prescription";
 import { assembleExerciseMemory } from "./exercise-memory";
 import type { SessionPrescriptionInput, SessionPrescriptionResponse, SessionPrescriptionSnapshot } from "@/lib/contracts";
 import { dayBlocks, preserveLowerIdentity } from "@/lib/week-schedule";
-import { addCalendarDays, assertIsoDate, assertProgramWeek, bundleBlocks, calendarDayName, calendarDaysBetween, chicagoDate, compactMapping, dateBoundBlocks, expandedMapping, mappingChangedDates, movableDates, originForDate, parseWeekMapping, resolvedBlocksForDate, weekStartForDate, type BundleOrigin, type ResolvedPlanBlock, type WeekMapping } from "@/lib/week-schedule";
+import { addCalendarDays, assertIsoDate, assertProgramWeek, bundleBlocks, calendarDayName, calendarDaysBetween, chicagoDate, compactMapping, dateBoundBlocks, expandedMapping, mappingChangedDates, movableDates, originForDate, parseWeekMapping, pinnedLowerVariant, resolvedBlocksForDate, weekStartForDate, type BundleOrigin, type ResolvedPlanBlock, type WeekMapping } from "@/lib/week-schedule";
 
 type Row = Record<string, any>;
 type QuerySql = ProductionQuerySql;
@@ -22,6 +24,7 @@ type BulkStateRow = { row_kind: "program" | "day" | "block" | "week" | "lower"; 
 type BulkPriorEvidenceRow = TaggedEvidenceRow & { target_date: string };
 type WeekBlockState = Row & { date: string; has_sets: boolean; has_activities: boolean };
 type WeekState = { mapping: WeekMapping; previous: WeekMapping | null; revision: number };
+type ResolvedDayPlanBlock = ResolvedPlanBlock & { daySlotId: string; dayProvenance: DayWorkoutProvenance };
 type BulkProjection = {
   plan: BlockOnePlan | null;
   plans: Map<string, BlockOnePlan>;
@@ -56,13 +59,31 @@ function programSummary(plan: BlockOnePlan, date: string): ProgramSummary { cons
 async function lowerKey(ctx: Context, date: string): Promise<"lower_a" | "lower_b"> { const [row] = await query(ctx, "lower-variant")`select count(*)::int as count from blocks b join days d on d.id=b.day_id where d.date < ${date}::date and b.status='complete' and b.block_key in ('lower_a','lower_b')` as Row[]; return Number(row?.count ?? 0) % 2 === 0 ? "lower_a" : "lower_b"; }
 function weekStateFromRow(row: Row | undefined, weekStart: string): WeekState { return row ? { mapping: parseWeekMapping(parse(row.mapping_json, null), weekStart), previous: row.previous_mapping_json == null ? null : parseWeekMapping(parse(row.previous_mapping_json, null), weekStart), revision: Number(row.revision) } : { mapping: {}, previous: null, revision: 0 }; }
 async function readMapping(ctx: Context, plan: BlockOnePlan, weekStart: string): Promise<WeekState> { const [row] = await query(ctx, "week-state")`select mapping_json,previous_mapping_json,revision from week_adjustments where program_id=${plan.id} and week_start=${weekStart}::date` as Row[]; return weekStateFromRow(row, weekStart); }
-async function resolvedPlan(ctx: Context, plan: BlockOnePlan, date: string, mapping?: WeekMapping, knownLower?: "lower_a" | "lower_b"): Promise<ResolvedPlanBlock[]> { const weekStart = weekStartForDate(plan, date); const saved = mapping ?? (await readMapping(ctx, plan, weekStart)).mapping; const origin = movableDates(weekStart).includes(date) ? originForDate(weekStart, date, saved) : null; const lower = origin?.lowerVariant ?? knownLower ?? await lowerKey(ctx, origin?.originDate ?? date); return resolvedBlocksForDate(weekStart, date, saved, lower, plan); }
-function pristine(row: Row): boolean { return row.status === "not_started" && !row.started_at && !row.completed_at && !row.replacement && !String(row.note ?? "").trim() && !row.has_sets && !row.has_activities; }
+async function resolvedPlan(ctx: Context, plan: BlockOnePlan, date: string, mapping?: WeekMapping, knownLower?: "lower_a" | "lower_b"): Promise<ResolvedPlanBlock[]> { const weekStart = weekStartForDate(plan, date); const saved = mapping ?? (await readMapping(ctx, plan, weekStart)).mapping; const origin = movableDates(weekStart).includes(date) ? originForDate(weekStart, date, saved) : null; const lowerDate = origin?.originDate ?? date; const lower = origin?.lowerVariant ?? pinnedLowerVariant(plan, lowerDate) ?? knownLower ?? await lowerKey(ctx, lowerDate); return resolvedBlocksForDate(weekStart, date, saved, lower, plan); }
+function pristine(row: Row): boolean { return row.status === "not_started" && !row.started_at && !row.completed_at && !row.replacement && !String(row.note ?? "").trim() && !row.session_prescription_json && !row.has_sets && !row.has_activities; }
 
-async function reconcileDay(ctx: Context, plan: BlockOnePlan, date: string, mapping: WeekMapping): Promise<{ dayId: string; resolved: ResolvedPlanBlock[] }> {
+function withDayWorkoutSlots(plan: BlockOnePlan, date: string, resolved: ResolvedPlanBlock[], stored: DayWorkoutPrescription | null): ResolvedDayPlanBlock[] {
+  const slots = resolvedDaySlots(plan, date, resolved, stored);
+  const defaults = new Map(resolved.map((item) => [item.block.key, item]));
+  return slots.map((slot) => {
+    const basis = defaults.get(slot.slotId)
+      ?? (slot.original ? defaults.get(slot.original.key) : undefined)
+      ?? defaults.get(slot.effective.key);
+    return {
+      block: slot.effective as PlanBlock,
+      plannedDate: basis?.plannedDate ?? date,
+      scheduledDate: basis?.scheduledDate ?? date,
+      role: basis?.role ?? "movable_bundle",
+      daySlotId: slot.slotId,
+      dayProvenance: slot.provenance,
+    };
+  });
+}
+
+async function reconcileDay(ctx: Context, plan: BlockOnePlan, date: string, mapping: WeekMapping, prescribed?: ResolvedPlanBlock[]): Promise<{ dayId: string; resolved: ResolvedPlanBlock[] }> {
   const dayId = `day_${date}`;
   await query(ctx, "day-write")`insert into days (id,date,program_id) values (${dayId},${date},${plan.id}) on conflict (date) do nothing`;
-  const resolved = await resolvedPlan(ctx, plan, date, mapping);
+  const resolved = prescribed ?? await resolvedPlan(ctx, plan, date, mapping);
   const expected = new Set(resolved.map((item) => item.block.key));
   const knownMovable = new Set<string>(Object.values(blockOneMovementPolicy).flat());
   const existing = await query(ctx, "day-write")`select b.*, exists(select 1 from sets s where s.block_id=b.id) as has_sets, exists(select 1 from activities a where a.block_id=b.id) as has_activities from blocks b where b.day_id=${dayId}` as Row[];
@@ -79,13 +100,13 @@ function loggedBaseline(row: Row): ExerciseBaseline { const entry = setEntry(row
 
 async function weekBlockState(ctx: Context, weekStart: string): Promise<{ rows: WeekBlockState[]; lower: "lower_a" | "lower_b" }> {
   const weekEnd = addCalendarDays(weekStart, 6);
-  const tagged = await query(ctx, "week-block-state")`with week_blocks as (select b.*, d.date, exists(select 1 from sets s where s.block_id=b.id) as has_sets, exists(select 1 from activities a where a.block_id=b.id) as has_activities from blocks b join days d on d.id=b.day_id where d.date between ${weekStart}::date and ${weekEnd}::date) select 'block'::text as row_kind, coalesce(wb.date::text,'') as group_key, to_jsonb(wb) as payload from week_blocks wb union all select 'lower_count', ${weekStart}::text, jsonb_build_object('count', (select count(*)::int from blocks b join days d on d.id=b.day_id where d.date < ${weekStart}::date and b.status='complete' and b.block_key in ('lower_a','lower_b')))` as Array<{ row_kind: string; group_key: string; payload: Row }>;
+  const tagged = await query(ctx, "week-block-state")`with week_blocks as (select b.*, d.date, d.workout_prescription_json, exists(select 1 from sets s where s.block_id=b.id) as has_sets, exists(select 1 from activities a where a.block_id=b.id) as has_activities from blocks b join days d on d.id=b.day_id where d.date between ${weekStart}::date and ${weekEnd}::date) select 'block'::text as row_kind, coalesce(wb.date::text,'') as group_key, to_jsonb(wb) as payload from week_blocks wb union all select 'lower_count', ${weekStart}::text, jsonb_build_object('count', (select count(*)::int from blocks b join days d on d.id=b.day_id where d.date < ${weekStart}::date and b.status='complete' and b.block_key in ('lower_a','lower_b')))` as Array<{ row_kind: string; group_key: string; payload: Row }>;
   const count = Number(tagged.find((row) => row.row_kind === "lower_count")?.payload?.count ?? 0); const rows = tagged.filter((row) => row.row_kind === "block").map((row) => ({ ...row.payload, date: textDate(row.payload.date)! })) as WeekBlockState[]; return { rows, lower: count % 2 === 0 ? "lower_a" : "lower_b" };
 }
 async function currentEvidence(ctx: Context, blockIds: string[]): Promise<TaggedEvidenceRow[]> { if (!blockIds.length) return []; return await query(ctx, "current-evidence")`select 'set'::text as row_kind,s.block_id as group_key,to_jsonb(s) as payload from sets s where s.block_id=any(${ctx.sql.array(blockIds)}::text[]) union all select 'activity',a.block_id,to_jsonb(a) from activities a where a.block_id=any(${ctx.sql.array(blockIds)}::text[])` as TaggedEvidenceRow[]; }
 
 function appendToMap<T>(target: Map<string, T[]>, key: string, value: T) { target.set(key, [...(target.get(key) ?? []), value]); }
-function assembleBlocks(date: string, rows: Row[], resolved: ResolvedPlanBlock[], current: TaggedEvidenceRow[], prior: TaggedEvidenceRow[]): TrainingBlock[] {
+function assembleBlocks(date: string, rows: Row[], resolved: ResolvedDayPlanBlock[], current: TaggedEvidenceRow[], prior: TaggedEvidenceRow[]): TrainingBlock[] {
   const resolutionByKey = new Map(resolved.map((item) => [item.block.key, item])); const order = new Map(resolved.map((item, index) => [item.block.key, index])); const currentSets = new Map<string, SetEntry[]>(); const currentActivities = new Map<string, ActivityEntry[]>(); const previousBlocks = new Map<string, Row>(); const previousSets = new Map<string, SetEntry[]>(); const previousActivities = new Map<string, ActivityEntry[]>(); const baselines = new Map<string, ExerciseBaseline>();
   for (const row of current) { if (row.row_kind === "set") appendToMap(currentSets, row.group_key, setEntry(row.payload)); else appendToMap(currentActivities, row.group_key, activityEntry(row.payload)); }
   for (const row of prior) { if (row.row_kind === "previous_block") previousBlocks.set(row.group_key, row.payload); else if (row.row_kind === "previous_set") appendToMap(previousSets, row.group_key, setEntry(row.payload)); else if (row.row_kind === "previous_activity") appendToMap(previousActivities, row.group_key, activityEntry(row.payload)); else if (row.row_kind === "baseline") baselines.set(row.group_key, loggedBaseline(row.payload)); }
@@ -101,6 +122,8 @@ function assembleBlocks(date: string, rows: Row[], resolved: ResolvedPlanBlock[]
       required: planned.required, estimatedMinutes: planned.estimatedMinutes, summary: planned.summary, ...(planned.setupNotes ? { setupNotes: planned.setupNotes } : {}),
       startedAt: iso(row.started_at), completedAt: iso(row.completed_at), note: row.note, replacement: parse(row.replacement, null),
       sessionPrescription: snapshot, prescriptionRevision: Number(row.prescription_revision ?? 0),
+      daySlotId: item?.daySlotId ?? row.block_key,
+      dayProvenance: item?.dayProvenance ?? { kind: "prescribed" },
       prescription: { activities: planned.activities.map((activity) => ({ ...activity, ...(activity.baseline ? { baseline: baselines.get(activity.key) ?? activity.baseline } : {}) })) },
       actual: { sets: currentSets.get(row.id) ?? [], activities: currentActivities.get(row.id) ?? [] },
       previousPerformance: previous ? { date: textDate(previous.date)!, status: previous.status, sets: previousSets.get(row.block_key) ?? [], activities: previousActivities.get(row.block_key) ?? [] } : null,
@@ -205,13 +228,15 @@ function lowerVariantBefore(completedLowerDates: string[], date: string): "lower
   return low % 2 === 0 ? "lower_a" : "lower_b";
 }
 
-function resolvedProjectionForDate(projection: BulkProjection, plan: BlockOnePlan, date: string): ResolvedPlanBlock[] {
+function resolvedProjectionForDate(projection: BulkProjection, plan: BlockOnePlan, date: string): ResolvedDayPlanBlock[] {
   const weekStart = weekStartForDate(plan, date);
   const mapping = projection.weekStates.get(`${plan.id}:${weekStart}`)?.mapping ?? {};
   const origin = movableDates(weekStart).includes(date) ? originForDate(weekStart, date, mapping) : null;
   const lowerDate = origin?.originDate ?? date;
-  const lower = origin?.lowerVariant ?? lowerVariantBefore(projection.completedLowerDates, lowerDate);
-  return preserveLowerIdentity(resolvedBlocksForDate(weekStart, date, mapping, lower, plan), plan, (projection.blocksByDate.get(date) ?? []).map((row) => String(row.block_key)));
+  const lower = origin?.lowerVariant ?? pinnedLowerVariant(plan, lowerDate) ?? lowerVariantBefore(projection.completedLowerDates, lowerDate);
+  const resolved = preserveLowerIdentity(resolvedBlocksForDate(weekStart, date, mapping, lower, plan), plan, (projection.blocksByDate.get(date) ?? []).map((row) => String(row.block_key)));
+  const stored = parseDayWorkoutPrescription(projection.days.get(date)?.workout_prescription_json);
+  return withDayWorkoutSlots(plan, date, resolved, stored);
 }
 
 function projectionRowsForDate(projection: BulkProjection, date: string, resolved: ResolvedPlanBlock[]): Row[] {
@@ -269,7 +294,7 @@ async function bulkPriorEvidence(ctx: Context, dates: string[], blockKeys: strin
 }
 
 async function hydrateProjectionDates(ctx: Context, projection: BulkProjection, dates: string[]): Promise<HistoryDay[]> {
-  const resolvedByDate = new Map<string, ResolvedPlanBlock[]>();
+  const resolvedByDate = new Map<string, ResolvedDayPlanBlock[]>();
   const rowsByDate = new Map<string, Row[]>();
   for (const date of dates) {
     const resolved = resolvedProjectionForDate(projection, projectionPlanForDate(projection, date), date);
@@ -301,11 +326,73 @@ async function hydrateProjectionDates(ctx: Context, projection: BulkProjection, 
   });
 }
 
-function bundleRowsFromState(plan: BlockOnePlan, states: WeekBlockState[], date: string, mapping: WeekMapping, lower: "lower_a" | "lower_b"): WeekBlockState[] { const weekStart=weekStartForDate(plan,date); const origin=originForDate(weekStart,date,mapping); const concrete=calendarDayName(origin.originDate)==="Sunday"&&!origin.lowerVariant?{...origin,lowerVariant:lower}:origin; const keys=new Set(bundleBlocks(concrete, plan).map((block)=>block.key)); return states.filter((row)=>row.date===date&&(keys.has(row.block_key)||((keys.has("lower_a")||keys.has("lower_b"))&&["lower_a","lower_b"].includes(row.block_key)))); }
+function bundleRowsFromState(plan: BlockOnePlan, states: WeekBlockState[], date: string, mapping: WeekMapping, lower: "lower_a" | "lower_b"): WeekBlockState[] { const weekStart=weekStartForDate(plan,date); const origin=originForDate(weekStart,date,mapping); const concrete=calendarDayName(origin.originDate)==="Sunday"&&!origin.lowerVariant?{...origin,lowerVariant:pinnedLowerVariant(plan,origin.originDate)??lower}:origin; const keys=new Set(bundleBlocks(concrete, plan).map((block)=>block.key)); return states.filter((row)=>row.date===date&&(keys.has(row.block_key)||((keys.has("lower_a")||keys.has("lower_b"))&&["lower_a","lower_b"].includes(row.block_key)))); }
 function bundleIsPristineFromState(plan: BlockOnePlan, states: WeekBlockState[], date: string, mapping: WeekMapping, lower: "lower_a" | "lower_b") { return bundleRowsFromState(plan,states,date,mapping,lower).every(pristine); }
 function anchoredReason(key:string):"daily"|"fixed_event"|"linked_check_in" { return key==="flexibility"?"daily":key==="knee_checkin_from_tuesday"?"linked_check_in":"fixed_event"; }
-function assembleWeekSchedule(plan:BlockOnePlan,weekStart:string,state:WeekState,today:string,blockState:WeekBlockState[],lower:"lower_a"|"lower_b"):WeekScheduleResponse { assertProgramWeek(plan,weekStart); const movable=new Set(movableDates(weekStart)); const days:WeekScheduleDay[]=Array.from({length:7},(_,offset)=>addCalendarDays(weekStart,offset)).map((date)=>{const isMovable=movable.has(date);const origin=isMovable?originForDate(weekStart,date,state.mapping):null;const pinnedLower=blockState.find((row)=>row.date===date&&["lower_a","lower_b"].includes(row.block_key)&&(row.session_prescription_json!=null||!pristine(row)))?.block_key as "lower_a"|"lower_b"|undefined;const concrete:BundleOrigin|null=origin&&calendarDayName(origin.originDate)==="Sunday"?{...origin,lowerVariant:pinnedLower??origin.lowerVariant??lower}:origin;const bundle=concrete?bundleBlocks(concrete, plan):[];const main=bundle.find((block)=>block.category==="main")??bundle[0];const anchored=dateBoundBlocks(date, plan);const clean=isMovable?bundleIsPristineFromState(plan,blockState,date,state.mapping,lower):false;const unavailableReason:WeekScheduleDay["unavailableReason"]=date<=today?"past_or_today":!isMovable?"fixed_day":!clean?"bundle_started":null;const fixedMain=anchored.find((item)=>item.block.category==="main")?.block;return{date,dayName:calendarDayName(date),focus:main?.name??fixedMain?.name??"Training",movableBundle:concrete&&main?{originDate:concrete.originDate,originDayName:calendarDayName(concrete.originDate),adjusted:concrete.originDate!==date,mainBlockKey:main.key,name:main.name,blocks:bundle.map((block)=>({key:block.key,name:block.name,required:block.required}))}:null,anchoredBlocks:anchored.map((item)=>({key:item.block.key,name:item.block.name,reason:anchoredReason(item.block.key)})),canSwap:unavailableReason===null,unavailableReason};});let undo:WeekScheduleResponse["undo"]=null;if(state.previous){const dates=mappingChangedDates(weekStart,state.mapping,state.previous);const past=dates.some((date)=>date<=today);const recorded=dates.some((date)=>!bundleIsPristineFromState(plan,blockState,date,state.mapping,lower));undo={dates,canUndo:!past&&!recorded,unavailableReason:past?"past_or_today":recorded?"bundle_started":null};}return{program:programSummary(plan,weekStart),weekStart,weekEnd:addCalendarDays(weekStart,6),today,revision:state.revision,days,undo}; }
-function assembleToday(date:string,dayId:string,plan:BlockOnePlan,blocks:TrainingBlock[],weekSchedule:WeekScheduleResponse):TodayResponse { const completedBlocks=blocks.filter((block)=>terminal.has(block.status));const open=blocks.filter((block)=>!terminal.has(block.status));const mainBlock=open.find((block)=>block.status==="in_progress")??open.find((block)=>block.category==="main")??open.find((block)=>block.required)??null;const required=blocks.filter((block)=>block.required);return{date,dayId,dayName:calendarDayName(date),program:programSummary(plan,date),progress:{requiredCompleted:required.filter((block)=>block.status==="complete"||block.status==="replaced").length,requiredTotal:required.length},mainBlock,laterBlocks:open.filter((block)=>block.id!==mainBlock?.id&&block.category!=="optional"),optionalBlocks:open.filter((block)=>block.id!==mainBlock?.id&&block.category==="optional"),completedBlocks,weekSchedule}; }
+function assembleWeekSchedule(
+  plan: BlockOnePlan,
+  weekStart: string,
+  state: WeekState,
+  today: string,
+  blockState: WeekBlockState[],
+  lower: "lower_a" | "lower_b",
+): WeekScheduleResponse {
+  assertProgramWeek(plan, weekStart);
+  const movable = new Set(movableDates(weekStart));
+  const editedDates = new Set(blockState.filter((row) => row.workout_prescription_json != null).map((row) => row.date));
+  const days: WeekScheduleDay[] = Array.from({ length: 7 }, (_, offset) => addCalendarDays(weekStart, offset)).map((date) => {
+    const isMovable = movable.has(date);
+    const origin = isMovable ? originForDate(weekStart, date, state.mapping) : null;
+    const pinnedLower = blockState.find((row) => row.date === date && ["lower_a", "lower_b"].includes(row.block_key) && (row.session_prescription_json != null || !pristine(row)))?.block_key as "lower_a" | "lower_b" | undefined;
+    const concrete: BundleOrigin | null = origin && calendarDayName(origin.originDate) === "Sunday"
+      ? { ...origin, lowerVariant: pinnedLower ?? origin.lowerVariant ?? pinnedLowerVariant(plan, origin.originDate) ?? lower }
+      : origin;
+    const bundle = concrete ? bundleBlocks(concrete, plan) : [];
+    const main = bundle.find((block) => block.category === "main") ?? bundle[0];
+    const anchored = dateBoundBlocks(date, plan);
+    const clean = isMovable ? bundleIsPristineFromState(plan, blockState, date, state.mapping, lower) : false;
+    const unavailableReason: WeekScheduleDay["unavailableReason"] = date <= today
+      ? "past_or_today"
+      : !isMovable
+        ? "fixed_day"
+        : editedDates.has(date)
+          ? "day_edited"
+          : !clean
+            ? "bundle_started"
+            : null;
+    const fixedMain = anchored.find((item) => item.block.category === "main")?.block;
+    return {
+      date,
+      dayName: calendarDayName(date),
+      focus: main?.name ?? fixedMain?.name ?? "Training",
+      movableBundle: concrete && main ? {
+        originDate: concrete.originDate,
+        originDayName: calendarDayName(concrete.originDate),
+        adjusted: concrete.originDate !== date,
+        mainBlockKey: main.key,
+        name: main.name,
+        blocks: bundle.map((block) => ({ key: block.key, name: block.name, required: block.required })),
+      } : null,
+      anchoredBlocks: anchored.map((item) => ({ key: item.block.key, name: item.block.name, reason: anchoredReason(item.block.key) })),
+      canSwap: unavailableReason === null,
+      unavailableReason,
+    };
+  });
+  let undo: WeekScheduleResponse["undo"] = null;
+  if (state.previous) {
+    const dates = mappingChangedDates(weekStart, state.mapping, state.previous);
+    const past = dates.some((date) => date <= today);
+    const edited = dates.some((date) => editedDates.has(date));
+    const recorded = dates.some((date) => !bundleIsPristineFromState(plan, blockState, date, state.mapping, lower));
+    undo = {
+      dates,
+      canUndo: !past && !edited && !recorded,
+      unavailableReason: past ? "past_or_today" : edited ? "day_edited" : recorded ? "bundle_started" : null,
+    };
+  }
+  return { program: programSummary(plan, weekStart), weekStart, weekEnd: addCalendarDays(weekStart, 6), today, revision: state.revision, days, undo };
+}
+function assembleToday(date:string,dayId:string,plan:BlockOnePlan,blocks:TrainingBlock[],weekSchedule:WeekScheduleResponse,storedDay:Row|undefined):TodayResponse { const completedBlocks=blocks.filter((block)=>terminal.has(block.status));const open=blocks.filter((block)=>!terminal.has(block.status));const mainBlock=open.find((block)=>block.status==="in_progress")??open.find((block)=>block.category==="main")??open.find((block)=>block.required)??null;const required=blocks.filter((block)=>block.required);return{date,dayId,dayName:calendarDayName(date),program:programSummary(plan,date),progress:{requiredCompleted:required.filter((block)=>block.status==="complete"||block.status==="replaced").length,requiredTotal:required.length},mainBlock,laterBlocks:open.filter((block)=>block.id!==mainBlock?.id&&block.category!=="optional"),optionalBlocks:open.filter((block)=>block.id!==mainBlock?.id&&block.category==="optional"),completedBlocks,weekSchedule,dayWorkoutPrescription:parseDayWorkoutPrescription(storedDay?.workout_prescription_json),dayWorkoutRevision:Number(storedDay?.workout_prescription_revision??0),workoutLibrary:programWorkoutLibrary(plan)}; }
 
 export async function getToday(date: string, options?: ProductionRepositoryOptions): Promise<TodayResponse> {
   assertIsoDate(date);
@@ -328,23 +415,117 @@ export async function getToday(date: string, options?: ProductionRepositoryOptio
       : [],
   );
   const state = projection.weekStates.get(`${plan.id}:${weekStart}`) ?? { mapping: {}, previous: null, revision: 0 };
-  const lower = lowerVariantBefore(projection.completedLowerDates, weekStart);
+  const lower = pinnedLowerVariant(plan, weekStart) ?? lowerVariantBefore(projection.completedLowerDates, weekStart);
   return assembleToday(
     date,
     String(projection.days.get(date)?.id ?? `day_${date}`),
     plan,
     session.blocks,
     assembleWeekSchedule(plan, weekStart, state, chicagoDate(), weekRows, lower),
+    projection.days.get(date),
   );
 }
 export function getTodayWithSql(date:string,sql:Sql | ProductionRootSql,onQuery?:(label:ProductionQueryLabel)=>void):Promise<TodayResponse>{return getToday(date,{sql,onQuery});}
 
+export async function mutateDayWorkouts(date: string, input: DayWorkoutMutationInput, options?: ProductionRepositoryOptions): Promise<TodayResponse> {
+  assertIsoDate(date);
+  if (date < chicagoDate()) throw new Error("Past dates cannot be changed.");
+  const ctx = context(options);
+  await ctx.root.begin(async (transaction) => {
+    const tx = inTransaction(ctx, transaction);
+    const [programRow] = await query(tx, "mutation")`
+      select p.id,p.plan_json
+      from programs p
+      where p.id=coalesce(
+        (select program_id from days where date=${date}::date),
+        (select id from programs where active=true order by id limit 1)
+      )
+    ` as Row[];
+    if (!programRow) throw new Error("No active training program.");
+    const plan = parse<BlockOnePlan>(programRow.plan_json, blockOnePlan);
+    const offset = calendarDaysBetween(plan.startsOn, date);
+    if (offset < 0) throw new Error("Date is before the active program starts.");
+
+    const dayId = `day_${date}`;
+    await query(tx, "mutation")`
+      insert into days (id,date,program_id)
+      values (${dayId},${date}::date,${plan.id})
+      on conflict (date) do nothing
+    `;
+    const [day] = await query(tx, "mutation")`
+      select d.*,p.plan_json
+      from days d join programs p on p.id=d.program_id
+      where d.date=${date}::date
+      for update of d
+    ` as Row[];
+    if (!day) throw new Error("Training day not found.");
+    const revision = Number(day.workout_prescription_revision ?? 0);
+    if (revision !== input.expectedRevision) throw new StaleDayError();
+
+    const storedPlan = parse<BlockOnePlan>(day.plan_json, blockOnePlan);
+    const defaults = await resolvedPlan(tx, storedPlan, date);
+    const existingSnapshot = parseDayWorkoutPrescription(day.workout_prescription_json);
+    const snapshot = existingSnapshot ?? createDayWorkoutPrescription(storedPlan, date, defaults);
+    const blockRows = await query(tx, "mutation")`
+      select b.*,
+        exists(select 1 from sets s where s.block_id=b.id) as has_sets,
+        exists(select 1 from activities a where a.block_id=b.id) as has_activities
+      from blocks b
+      where b.day_id=${day.id}
+      for update of b
+    ` as Row[];
+    const rowsByKey = new Map(blockRows.map((row) => [String(row.block_key), row]));
+    const next = applyDayWorkoutOperation(snapshot, input.operation, programWorkoutLibrary(storedPlan), {
+      changedAt: new Date().toISOString(),
+      addedSlotId: input.operation.type === "add" ? `added:${randomUUID()}` : undefined,
+      isPristine: (slot) => {
+        const row = rowsByKey.get(slot.effective.key);
+        return !row || pristine(row);
+      },
+    });
+
+    const nextKeys = new Set(next.slots.map((slot) => slot.effective.key));
+    const removedKeys = new Set(snapshot.slots.map((slot) => slot.effective.key).filter((key) => !nextKeys.has(key)));
+    for (const key of removedKeys) {
+      const row = rowsByKey.get(key);
+      if (!row) continue;
+      if (!pristine(row)) throw new Error("This workout has started and can no longer be changed.");
+      const deleted = await query(tx, "mutation")`delete from blocks where id=${row.id} returning id` as Row[];
+      if (deleted.length !== 1) throw new StaleDayError();
+    }
+    const currentKeys = new Set(snapshot.slots.map((slot) => slot.effective.key));
+    for (const key of nextKeys) {
+      if (currentKeys.has(key) || rowsByKey.has(key)) continue;
+      await query(tx, "mutation")`
+        insert into blocks (id,day_id,block_key,status)
+        values (${virtualBlockId(date, key)},${day.id},${key},'not_started')
+      `;
+    }
+
+    const activeOverride = next.slots.some((slot) => slot.provenance.kind !== "prescribed");
+    const updated = await query(tx, "mutation")`
+      update days
+      set workout_prescription_json=${activeOverride ? json(next) : null}::jsonb,
+          workout_prescription_revision=workout_prescription_revision+1
+      where id=${day.id} and workout_prescription_revision=${revision}
+      returning workout_prescription_revision
+    ` as Row[];
+    if (updated.length !== 1) throw new StaleDayError();
+  });
+  return getToday(date, options);
+}
+
 async function materializeBlockForMutation(ctx: Context, id: string): Promise<Row> {
-  const existing = await query(ctx, "mutation")`select b.*,d.date,p.plan_json from blocks b join days d on d.id=b.day_id join programs p on p.id=d.program_id where b.id=${id} for update of b` as Row[];
+  const existing = await query(ctx, "mutation")`select b.*,d.date,d.workout_prescription_json,d.workout_prescription_revision,p.plan_json from blocks b join days d on d.id=b.day_id join programs p on p.id=d.program_id where b.id=${id} for update of b` as Row[];
   if (existing[0]) return existing[0];
   const reference = virtualBlockReference(id);
   if (!reference) throw new Error("Block not found.");
-  const [programRow] = await query(ctx, "program")`select plan_json from programs where id=coalesce((select program_id from days where date=${reference.date}::date),(select id from programs where active=true order by id limit 1))` as Row[];
+  const [programRow] = await query(ctx, "program")`
+    select p.plan_json,d.workout_prescription_json,d.workout_prescription_revision
+    from programs p
+    left join days d on d.program_id=p.id and d.date=${reference.date}::date
+    where p.id=coalesce((select program_id from days where date=${reference.date}::date),(select id from programs where active=true order by id limit 1))
+  ` as Row[];
   if (!programRow) throw new Error("No active training program.");
   const plan = parse<BlockOnePlan>(programRow.plan_json, blockOnePlan);
   const offset = calendarDaysBetween(plan.startsOn, reference.date);
@@ -354,10 +535,11 @@ async function materializeBlockForMutation(ctx: Context, id: string): Promise<Ro
   const [week] = await query(ctx, "mutation")`select mapping_json,previous_mapping_json,revision from week_adjustments where program_id=${plan.id} and week_start=${weekStart}::date for update` as Row[];
   await query(ctx, "mutation")`select pg_advisory_xact_lock(hashtext('training-log:lower-alternation'))`;
   const state = weekStateFromRow(week, weekStart);
-  const resolved = await resolvedPlan(ctx, plan, reference.date, state.mapping);
+  const defaults = await resolvedPlan(ctx, plan, reference.date, state.mapping);
+  const resolved = withDayWorkoutSlots(plan, reference.date, defaults, parseDayWorkoutPrescription(programRow.workout_prescription_json));
   if (!resolved.some((item) => item.block.key === reference.blockKey)) throw new Error("Block not found.");
-  await reconcileDay(ctx, plan, reference.date, state.mapping);
-  const [materialized] = await query(ctx, "mutation")`select b.*,d.date,p.plan_json from blocks b join days d on d.id=b.day_id join programs p on p.id=d.program_id where b.id=${id} for update of b` as Row[];
+  await reconcileDay(ctx, plan, reference.date, state.mapping, resolved);
+  const [materialized] = await query(ctx, "mutation")`select b.*,d.date,d.workout_prescription_json,d.workout_prescription_revision,p.plan_json from blocks b join days d on d.id=b.day_id join programs p on p.id=d.program_id where b.id=${id} for update of b` as Row[];
   if (!materialized) throw new Error("Block not found.");
   return materialized;
 }
@@ -365,7 +547,7 @@ async function materializeBlockForMutation(ctx: Context, id: string): Promise<Ro
 export async function getBlock(id: string, options?: ProductionRepositoryOptions) {
   const ctx = context(options);
   const [row] = await query(ctx, "block-context")`
-    select b.*,d.date,p.plan_json,wa.mapping_json,
+    select b.*,d.date,d.workout_prescription_json,d.workout_prescription_revision,p.plan_json,wa.mapping_json,
       (select count(*)::int from blocks lb join days ld on ld.id=lb.day_id where ld.date<d.date and lb.status='complete' and lb.block_key in ('lower_a','lower_b')) as lower_count
     from blocks b join days d on d.id=b.day_id join programs p on p.id=d.program_id
     left join week_adjustments wa on wa.program_id=p.id and wa.week_start=d.date-extract(dow from d.date)::int
@@ -375,12 +557,13 @@ export async function getBlock(id: string, options?: ProductionRepositoryOptions
   const date = textDate(row.date)!;
   const weekStart = weekStartForDate(plan, date);
   const mapping = parseWeekMapping(parse(row.mapping_json, null), weekStart);
-  const resolved = preserveLowerIdentity(resolvedBlocksForDate(weekStart, date, mapping, Number(row.lower_count) % 2 === 0 ? "lower_a" : "lower_b", plan), plan, [row.block_key]);
+  const defaults = preserveLowerIdentity(resolvedBlocksForDate(weekStart, date, mapping, Number(row.lower_count) % 2 === 0 ? "lower_a" : "lower_b", plan), plan, [row.block_key]);
+  const resolved = withDayWorkoutSlots(plan, date, defaults, parseDayWorkoutPrescription(row.workout_prescription_json));
   const snapshot = parseSessionPrescription(row.session_prescription_json);
   // Persisted lower blocks keep their identity even after later completion changes alternation.
   if (!resolved.some((item) => item.block.key === row.block_key) && ["lower_a", "lower_b"].includes(row.block_key)) {
     const alternative = resolvedBlocksForDate(weekStart, date, mapping, row.block_key, plan).find((item) => item.block.key === row.block_key);
-    if (alternative) resolved.push(alternative);
+    if (alternative) resolved.push({ ...alternative, daySlotId: alternative.block.key, dayProvenance: { kind: "prescribed" } });
   }
   const library = programExerciseLibrary(plan);
   for (const activity of (snapshot?.slots.map((slot) => slot.effective) ?? resolved.flatMap((item) => item.block.activities)).filter((item) => item.type === "exercise")) if (!library.some((item) => item.key === activity.key)) library.push(activity);
@@ -443,7 +626,8 @@ async function freezeBlock(ctx: Context, row: Row): Promise<SessionPrescriptionS
   const existing = parseSessionPrescription(row.session_prescription_json);
   if (existing) return existing;
   const plan = parse<BlockOnePlan>(row.plan_json, blockOnePlan);
-  const resolved = preserveLowerIdentity(await resolvedPlan(ctx, plan, textDate(row.date)!), plan, [row.block_key]);
+  const defaults = preserveLowerIdentity(await resolvedPlan(ctx, plan, textDate(row.date)!), plan, [row.block_key]);
+  const resolved = withDayWorkoutSlots(plan, textDate(row.date)!, defaults, parseDayWorkoutPrescription(row.workout_prescription_json));
   const planned = resolved.find((item) => item.block.key === row.block_key)?.block;
   if (!planned) throw new Error("Block is not prescribed for this day.");
   const snapshot = createSessionPrescription(plan, planned);
@@ -547,7 +731,7 @@ export async function getWeekSchedule(weekStart: string, options?: ProductionRep
   const plan = await activePlan(ctx);
   assertProgramWeek(plan, weekStart);
   const [state, blocks] = await Promise.all([readMapping(ctx, plan, weekStart), weekBlockState(ctx, weekStart)]);
-  return assembleWeekSchedule(plan, weekStart, state, chicagoDate(), blocks.rows, blocks.lower);
+  return assembleWeekSchedule(plan, weekStart, state, chicagoDate(), blocks.rows, pinnedLowerVariant(plan, weekStart) ?? blocks.lower);
 }
 
 function assertSwapDates(plan: BlockOnePlan, input: Extract<WeekAdjustmentInput, { action: "swap" }>, today: string) {
@@ -575,6 +759,27 @@ async function deleteLockedRows(ctx: Context, rows: WeekBlockState[]): Promise<v
   for (const row of rows) {
     const deleted = await query(ctx, "mutation")`delete from blocks where id=${row.id} returning id` as Row[];
     if (deleted.length !== 1) throw new Error("The week changed while saving.");
+  }
+}
+
+async function lockDayWorkoutEdits(ctx: Context, planId: string, dates: [string, string]): Promise<void> {
+  for (const date of dates) {
+    await query(ctx, "mutation")`
+      insert into days (id,date,program_id)
+      values (${`day_${date}`},${date}::date,${planId})
+      on conflict (date) do nothing
+    `;
+  }
+  const locked = await query(ctx, "mutation")`
+    select date,workout_prescription_json
+    from days
+    where date=any(${ctx.sql.array(dates)}::date[])
+    order by date
+    for update
+  ` as Row[];
+  if (locked.length !== dates.length) throw new Error("The week changed while saving.");
+  if (locked.some((row) => row.workout_prescription_json != null)) {
+    throw new Error("One of these days has a one-day workout edit. Restore it before adjusting the week.");
   }
 }
 
@@ -607,7 +812,7 @@ export async function adjustWeek(input: WeekAdjustmentInput, options?: Productio
       const expanded = expandedMapping(input.weekStart, state.mapping);
       for (const date of changedDates) {
         const origin = expanded[date];
-        if (calendarDayName(origin.originDate) === "Sunday" && !origin.lowerVariant) expanded[date] = { ...origin, lowerVariant: snapshot.lower };
+        if (calendarDayName(origin.originDate) === "Sunday" && !origin.lowerVariant) expanded[date] = { ...origin, lowerVariant: pinnedLowerVariant(plan, origin.originDate) ?? snapshot.lower };
       }
       previous = compactMapping(input.weekStart, expanded);
       [expanded[input.fromDate], expanded[input.toDate]] = [expanded[input.toDate], expanded[input.fromDate]];
@@ -621,6 +826,7 @@ export async function adjustWeek(input: WeekAdjustmentInput, options?: Productio
       previous = null;
     }
 
+    await lockDayWorkoutEdits(tx, plan.id, changedDates);
     const locked = await lockBundleRows(tx, candidateRows);
     if (!locked.every(pristine)) {
       if (input.action === "undo") throw new Error("Undo is no longer available because training started or was recorded.");
@@ -734,8 +940,10 @@ export async function getExport(options?: ProductionRepositoryOptions) {
     const mapping = mappingsByWeek.get(`${plan.id}:${weekStart}`) ?? {};
     const origin = movableDates(weekStart).includes(date) ? originForDate(weekStart, date, mapping) : null;
     const lowerDate = origin?.originDate ?? date;
-    const lower = origin?.lowerVariant ?? lowerVariantBefore(completedLowerDates, lowerDate);
-    const resolved = preserveLowerIdentity(resolvedBlocksForDate(weekStart, date, mapping, lower, plan), plan, (blocksByDay.get(String(day.id)) ?? []).map((row) => String(row.block_key)));
+    const lower = origin?.lowerVariant ?? pinnedLowerVariant(plan, lowerDate) ?? lowerVariantBefore(completedLowerDates, lowerDate);
+    const defaults = preserveLowerIdentity(resolvedBlocksForDate(weekStart, date, mapping, lower, plan), plan, (blocksByDay.get(String(day.id)) ?? []).map((row) => String(row.block_key)));
+    const dayWorkoutPrescription = parseDayWorkoutPrescription(day.workout_prescription_json);
+    const resolved = withDayWorkoutSlots(plan, date, defaults, dayWorkoutPrescription);
     const exportedBlocks = (blocksByDay.get(String(day.id)) ?? []).map((block) => {
       const item = resolved.find((candidate) => candidate.block.key === block.block_key);
       if (!item) throw new Error(`Block ${block.block_key} is not prescribed for ${date}.`);
@@ -744,12 +952,22 @@ export async function getExport(options?: ProductionRepositoryOptions) {
         replacement: parse(block.replacement, null),
         sessionPrescription: parseSessionPrescription(block.session_prescription_json),
         prescriptionRevision: Number(block.prescription_revision ?? 0),
+        daySlotId: item.daySlotId,
+        dayProvenance: item.dayProvenance,
         schedule: { role: item.role, plannedDate: item.plannedDate, scheduledDate: date, adjusted: item.plannedDate !== date },
         sets: (setsByBlock.get(String(block.id)) ?? []).map(setEntry),
         activities: (activitiesByBlock.get(String(block.id)) ?? []).map(activityEntry),
       };
     });
-    exportedDays.push({ ...day, date, blocks: exportedBlocks });
+    exportedDays.push({
+      ...day,
+      date,
+      workoutPrescription: dayWorkoutPrescription,
+      workoutPrescriptionRevision: Number(day.workout_prescription_revision ?? 0),
+      workout_prescription_json: undefined,
+      workout_prescription_revision: undefined,
+      blocks: exportedBlocks,
+    });
   }
   return {
     exportedAt: new Date().toISOString(),

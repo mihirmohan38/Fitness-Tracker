@@ -24,6 +24,7 @@ export interface BlockOnePlan {
   calibrationWeeks: number[];
   schedule: Record<string, PlanBlock[]>;
   lowerAlternation: { first: string; nextAfterCompletedSession: string[] };
+  pinnedLowerVariants?: Record<string, "lower_a" | "lower_b">;
   lowerVariants?: PlanBlock[];
 }
 
@@ -118,18 +119,18 @@ export const lowerABlock: PlanBlock = {
   kind: "strength",
   category: "main",
   required: true,
-  estimatedMinutes: 65,
-  summary: "Pogos, jumps, squats, unilateral work and carries",
+  estimatedMinutes: 80,
+  summary: "Box jumps, hack squats, pistols, unilateral hinges and trunk strength",
   activities: [
     genericWarmupActivity,
     { ...exercise("pogos", "Pogos", 3), durationSeconds: { min: 10, max: 15 } },
-    { ...exercise("countermovement_or_box_jump", "Countermovement jump or box jump", 4, 3), details: { variationRequired: true, qualityOptional: true } },
-    { ...exercise("back_squat", "Back squat", 4, [4, 6]), rir: { min: 2, max: 2 }, loadReference: { mode: "external_weight", value: 135, unit: "lb" }, baseline: evidenceBaselines.back_squat },
-    exercise("single_leg_rdl", "Single-leg RDL", 3, [6, 8], { perSide: true, rirTarget: 2 }),
-    exercise("atg_or_bulgarian_split_squat", "ATG split squat or Bulgarian split squat", [2, 3], [6, 10], { perSide: true, variationRequired: true }),
-    exercise("leg_curl", "Seated or lying leg curl", 2, [8, 12], { variationRequired: true }),
-    exercise("bent_knee_or_seated_calf_raise", "Bent-knee or seated calf raise", 2, [10, 15], { variationRequired: true }),
-    { ...exercise("farmer_carry", "Farmer carry", 3), durationSeconds: { min: 30, max: 45 } },
+    { ...exercise("box_jump", "Box jump", 4, 3), restSeconds: 90, details: { qualityOptional: true, stopOnHeightOrLandingDrop: true } },
+    { ...exercise("hack_squat", "Hack squat", 4, [6, 10]), rir: { min: 2, max: 2 }, restSeconds: 180, details: { symptomFreeRangeRequired: true, backSupported: true } },
+    { ...exercise("pistol_squat", "Pistol squat", 3, [3, 6], { perSide: true, qualitySets: true }), loadReference: { mode: "bodyweight", label: "Bodyweight" }, restSeconds: 120 },
+    { ...exercise("supported_single_leg_rdl", "Supported single-leg RDL", 3, [6, 8], { perSide: true }), rir: { min: 2, max: 2 }, restSeconds: 120, details: { perSide: true, handSupportRequired: true, symptomFreeRangeRequired: true } },
+    { ...exercise("seated_leg_curl", "Seated leg curl", 2, [8, 12]), restSeconds: 90 },
+    { ...exercise("seated_calf_raise", "Seated calf raise", 2, [10, 15]), restSeconds: 90 },
+    { ...exercise("long_lever_copenhagen", "Long-lever Copenhagen plank", 2, undefined, { perSide: true }), loadReference: { mode: "bodyweight", label: "Bodyweight" }, durationSeconds: { min: 10, max: 20 }, restSeconds: 60 },
   ],
 };
 
@@ -139,17 +140,19 @@ export const lowerBBlock: PlanBlock = {
   kind: "strength",
   category: "main",
   required: true,
-  estimatedMinutes: 65,
-  summary: "Broad jumps, bounds, hinges, squats and carries",
+  estimatedMinutes: 85,
+  summary: "Jumps, lateral bounds, hack squats, a rotational split-squat flow and trunk strength",
   activities: [
     genericWarmupActivity,
     { ...exercise("broad_jump", "Broad jump", 4, [2, 3]), details: { distanceOptional: true, cleanLandingPriority: true } },
     exercise("lateral_bound", "Lateral bound", 3, 3, { perSide: true }),
-    { ...exercise("rdl", "RDL", 4, [5, 7]), rir: { min: 2, max: 2 } },
-    exercise("pistol_squat", "Pistol squat", 3, undefined, { perSide: true, qualitySets: true }),
-    exercise("front_or_goblet_squat", "Front squat or deep goblet squat", [2, 3], [6, 8], { variationRequired: true }),
-    exercise("standing_calf_raise", "Standing calf raise", [2, 3], [8, 15]),
-    { ...exercise("suitcase_carry", "Suitcase carry", 3), durationSeconds: { min: 30, max: 45 }, details: { perSide: true } },
+    { ...exercise("hanging_leg_raise", "Hanging leg raise", 3, [6, 10]), loadReference: { mode: "bodyweight", label: "Bodyweight" }, restSeconds: 90 },
+    { ...exercise("hack_squat", "Hack squat", 3, [8, 10]), rir: { min: 2, max: 2 }, restSeconds: 180, details: { symptomFreeRangeRequired: true, backSupported: true } },
+    { ...exercise("bulgarian_to_elevated_cossack", "Bulgarian split squat to elevated Cossack squat", 2, 4, { perSide: true, qualitySets: true }), loadReference: { mode: "bodyweight", label: "Bodyweight" }, restSeconds: 120, details: { perSide: true, flowDefinition: "One Bulgarian split squat, controlled whole-body pivot, then one elevated Cossack squat into the bench leg.", initialLoad: "bodyweight", progression: "Add a 5–10 lb plate only after a symptom-free session and next morning.", lumbarTwistProhibited: true } },
+    { ...exercise("supported_single_leg_rdl", "Supported single-leg RDL", 3, [6, 8], { perSide: true }), rir: { min: 2, max: 2 }, restSeconds: 120, details: { perSide: true, handSupportRequired: true, symptomFreeRangeRequired: true } },
+    { ...exercise("standing_calf_raise", "Standing calf raise", 2, [10, 15]), restSeconds: 60 },
+    { ...exercise("long_lever_copenhagen", "Long-lever Copenhagen plank", 2, undefined, { perSide: true }), loadReference: { mode: "bodyweight", label: "Bodyweight" }, durationSeconds: { min: 10, max: 20 }, restSeconds: 60 },
+    { ...exercise("suitcase_carry", "Suitcase carry", 2, undefined, { perSide: true }), durationSeconds: 30, restSeconds: 60, details: { perSide: true } },
   ],
 };
 
@@ -315,14 +318,15 @@ const handstandClass: PlanBlock = {
 };
 
 export const blockOnePlan: BlockOnePlan = {
-  id: "block-1-2026-09-13-v4",
+  id: "block-1-2026-10-25-v7",
   name: "Block 1",
-  version: "2026-09-13.v4",
+  version: "2026-10-25.v7",
   startsOn: "2026-09-06",
-  totalWeeks: 6,
+  totalWeeks: 12,
   timezone: "America/Chicago",
   calibrationWeeks: [1, 2],
   lowerAlternation: { first: "lower_a", nextAfterCompletedSession: ["lower_b", "lower_a"] },
+  pinnedLowerVariants: { "2026-10-25": "lower_b" },
   lowerVariants: [lowerABlock, lowerBBlock],
   schedule: {
     monday: [upperA, handstandFive, flexibilityBlock],

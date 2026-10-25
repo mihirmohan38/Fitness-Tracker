@@ -38,12 +38,12 @@ test('Monday Today separates preview from direct start and requires daily flexib
 });
 
 test('Today continues the active regimen after the nominal program end', async ({ page }) => {
-  await openTrainingDay(page, '2026-10-19');
+  await openTrainingDay(page, '2026-11-30');
 
-  await expect(page.getByText('Week 7 · Continuing program', { exact: true })).toBeVisible();
+  await expect(page.getByText('Week 13 · Continuing program', { exact: true })).toBeVisible();
   await expect(page.getByLabel('Training focus', { exact: true })).toHaveText('Upper');
   await expect(page.getByRole('button', { name: 'Start Upper A', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Monday, Oct 19 · Upper', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: 'Monday, Nov 30 · Upper', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('button', { name: 'Next week', exact: true })).toBeEnabled();
 });
 
@@ -56,6 +56,10 @@ test('desktop navigation stays read-only and has no out-of-scope product surface
     await expectNoHorizontalOverflow(page);
     await expect(page.getByRole('button', { name: /sign in|log in|create account|edit program|build program|AI recommend/i })).toHaveCount(0);
     await expect(page.getByText(/streak|leaderboard|personal record|crush it|optimal load/i)).toHaveCount(0);
+    if (destination === 'Program') {
+      await expect(page.getByText(/Starting reference:\s+undefined/i)).toHaveCount(0);
+      await expect(page.getByText(/Starting reference:\s+Bodyweight/i).first()).toBeVisible();
+    }
   }
 });
 
@@ -99,13 +103,14 @@ test('workout records band, original units, RIR and explicit rest; finish remain
   await details.getByLabel('Load', { exact: true }).fill('140.5');
   await details.getByRole('button', { name: 'Save set 1 changes', exact: true }).click();
   await details.getByRole('button', { name: 'Close', exact: true }).click();
+  await page.getByRole('button', { name: 'Use for next set', exact: true }).click();
   await page.clock.fastForward(30_000);
   await page.getByRole('button', { name: 'Start next set', exact: true }).click();
   await expect.poll(async () => (await readBlock(request, date, 'upper_a')).actual.sets.find(set => set.exerciseKey === 'bench_press' && set.setNumber === 1)?.restSeconds).toBe(60);
 
   const second = page.getByRole('form', { name: 'Bench press set 2', exact: true });
-  // Same-number history intentionally outranks an inter-set carry.
-  await expect(second.getByLabel('Load', { exact: true })).toHaveValue('140');
+  // Applying the correction offer carries the corrected current-session set.
+  await expect(second.getByLabel('Load', { exact: true })).toHaveValue('140.5');
   await expect(second.getByLabel('Reps', { exact: true })).toHaveValue('6');
   await expect(second.getByLabel('RIR', { exact: true })).toHaveValue('');
   await second.getByRole('group', { name: 'Load unit', exact: true }).getByRole('button', { name: 'kg', exact: true }).click();
@@ -168,8 +173,8 @@ test('unilateral work records one load and distinct left and right reps', async 
   const date = '2026-09-13';
   await openTrainingDay(page, date);
   await page.getByRole('button', { name: 'Start Lower A', exact: true }).click();
-  await chooseWorkoutExercise(page, 'Single-leg RDL');
-  const row = page.getByRole('form', { name: 'Single-leg RDL set 1', exact: true });
+  await chooseWorkoutExercise(page, 'Supported single-leg RDL');
+  const row = page.getByRole('form', { name: 'Supported single-leg RDL set 1', exact: true });
   await page.getByRole('button', { name: 'Workout details', exact: true }).click();
   await page.getByRole('dialog').getByRole('combobox', { name: 'Load mode', exact: true }).selectOption('external_weight');
   await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click();

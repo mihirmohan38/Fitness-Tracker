@@ -8,7 +8,7 @@ function memory(count = 3, band = false): ExerciseMemory {
   return { lastExposure: { date: "2026-09-01", blockId: "previous", sets }, record: band ? null : { kind: "heaviest", date: "2026-08-10", set: { ...sets[0], loadValue: 155, reps: 3 } } };
 }
 function fixture(evidence = memory()): TrainingBlock {
-  return { id: "mock", dayId: "day", blockKey: "upper_a", name: "Upper A", kind: "strength", status: "in_progress", category: "main", required: true, estimatedMinutes: 45, summary: "Strength", startedAt: new Date().toISOString(), completedAt: null, note: null, replacement: null, prescription: { activities: [bench] }, actual: { sets: [], activities: [] }, previousPerformance: null, exerciseMemory: { bench: evidence }, exerciseLibrary: [bench], prescriptionRevision: 0, schedule: { role: "movable_bundle", plannedDate: "2026-09-08", scheduledDate: "2026-09-08", adjusted: false } };
+  return { id: "mock", dayId: "day", blockKey: "upper_a", name: "Upper A", kind: "strength", status: "in_progress", category: "main", required: true, estimatedMinutes: 45, summary: "Strength", startedAt: new Date().toISOString(), completedAt: null, note: null, replacement: null, prescription: { activities: [bench] }, actual: { sets: [], activities: [] }, previousPerformance: null, exerciseMemory: { bench: evidence }, exerciseLibrary: [bench], prescriptionRevision: 0, daySlotId: "upper_a", dayProvenance: { kind: "prescribed" }, schedule: { role: "movable_bundle", plannedDate: "2026-09-08", scheduledDate: "2026-09-08", adjusted: false } };
 }
 
 test("Rest correction retains failed values, uses one row, and returns to the same live clock", async ({ page }) => {
@@ -45,8 +45,9 @@ test("Rest correction retains failed values, uses one row, and returns to the sa
   await correction.getByRole("button", { name: "Save set 1 changes", exact: true }).click();
   await expect(correction).toHaveCount(0); await expect(rest.getByText("01:30", { exact: true })).toBeVisible();
   expect(block.actual.sets).toHaveLength(1); expect(block.actual.sets[0].loadValue).toBe(120); expect(block.actual.sets[0].details.restTimer).toEqual(originalTimer); expect(writes).toBe(3);
+  await page.getByRole("button", { name: "Use for next set", exact: true }).click();
   await rest.getByRole("button", { name: "Start next set", exact: true }).click();
-  await expect(page.getByLabel("Load", { exact: true })).toHaveValue("110");
+  await expect(page.getByLabel("Load", { exact: true })).toHaveValue("120");
   await expect(page.getByLabel("RIR", { exact: true })).toHaveValue("");
 });
 
@@ -150,8 +151,8 @@ test("prescribed rest, added sets, and replacement during rest preserve recorded
 });
 
 test("editing rest alone preserves a ranged set prescription", async ({ page, request }) => {
-  await page.goto("/?date=2026-09-27");
-  await page.getByRole("button", { name: /^Start Lower [AB]$/ }).click();
+  await page.goto("/?date=2026-10-29");
+  await page.getByRole("button", { name: "Start Upper B", exact: true }).click();
   await expect(page.getByRole("button", { name: "Done warming up", exact: true })).toBeVisible();
   const id = decodeURIComponent(new URL(page.url()).pathname.split("/").at(-1)!);
   const url = `/api/blocks/${encodeURIComponent(id)}`;

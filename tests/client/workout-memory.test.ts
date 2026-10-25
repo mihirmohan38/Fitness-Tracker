@@ -25,14 +25,29 @@ test("preload preserves the same-number 100/110/105 pattern, with effort and not
   assert.deepEqual(rows.slice(0, 3).map((row) => row.reps), ["5", "4", "3"]);
   for (const row of rows) { assert.equal(row.rir, ""); assert.equal(row.note, ""); assert.equal(row.touched, false); }
 });
-test("saved actuals and touched drafts beat historical memory; a completed prior set only fills a missing position", () => {
+test("saved actuals and touched drafts beat carry-forward; a completed prior set beats historical memory", () => {
   const saved = draftFor(activity, actual);
   const touched = editDraft(draftFor(activity), { load: "117" });
   assert.equal(preloadDraft(activity, 2, memory, touched, saved), touched);
   assert.equal(preloadDraft(activity, 1, memory, saved), saved);
-  assert.equal(preloadDraft(activity, 2, memory, undefined, saved).load, "110");
-  const fallback = preloadDraft(activity, 4, memory, undefined, saved);
-  assert.equal(fallback.load, "115"); assert.equal(fallback.note, ""); assert.equal(fallback.rir, ""); assert.equal(fallback.seconds, "");
+  const carried = preloadDraft(activity, 2, memory, undefined, saved);
+  assert.equal(carried.load, "115"); assert.equal(carried.reps, "4");
+  assert.equal(carried.source, "Carried from set 1");
+  assert.equal(carried.note, ""); assert.equal(carried.rir, ""); assert.equal(carried.seconds, "");
+});
+test("carry-forward clears observations, identifiers, completion, and conversion state", () => {
+  const previous = { ...draftFor(activity, actual), touched: true, variation: "tempo", leftSeconds: "12", rightSeconds: "13", quality: "high", contactHeight: "24", distance: "3", loadAnchor: { load: "100", unit: "lb" as const } };
+  const carried = carryDraft(previous, 1);
+  assert.deepEqual({ id: carried.id, rir: carried.rir, note: carried.note, variation: carried.variation, seconds: carried.seconds, leftSeconds: carried.leftSeconds, rightSeconds: carried.rightSeconds, quality: carried.quality, contactHeight: carried.contactHeight, distance: carried.distance, done: carried.done, touched: carried.touched, loadAnchor: carried.loadAnchor }, { id: undefined, rir: "", note: "", variation: "", seconds: "", leftSeconds: "", rightSeconds: "", quality: "", contactHeight: "", distance: "", done: false, touched: false, loadAnchor: undefined });
+  assert.deepEqual({ loadMode: carried.loadMode, load: carried.load, unit: carried.unit, band: carried.band, reps: carried.reps, left: carried.left, right: carried.right }, { loadMode: previous.loadMode, load: previous.load, unit: previous.unit, band: previous.band, reps: previous.reps, left: previous.left, right: previous.right });
+});
+test("reload reconstruction carries a persisted current-session set into the next untouched draft", () => {
+  const reloaded = initialDrafts({ ...block, actual: { sets: [actual], activities: [] } }).bench;
+  assert.equal(reloaded[0].done, true);
+  assert.equal(reloaded[1].load, "115");
+  assert.equal(reloaded[1].reps, "4");
+  assert.equal(reloaded[1].source, "Carried from set 1");
+  assert.equal(reloaded[2].load, "105");
 });
 test("incompatible assistance cannot preload as external weight; named bands stay strings", () => {
   const incompatible = structuredClone(memory); incompatible.lastExposure!.sets[0].loadMode = "machine_assistance";

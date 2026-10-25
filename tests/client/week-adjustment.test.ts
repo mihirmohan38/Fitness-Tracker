@@ -28,6 +28,7 @@ test("disabled reasons distinguish selected, time, fixed policy, and recorded wo
   assert.equal(unavailableCopy(recovery, recovery.date), "Selected day");
   assert.equal(unavailableCopy({ ...recovery, canSwap: false, unavailableReason: "past_or_today" }), "Today or earlier");
   assert.equal(unavailableCopy({ ...recovery, canSwap: false, unavailableReason: "bundle_started" }), "Training already started or recorded");
+  assert.equal(unavailableCopy({ ...recovery, canSwap: false, unavailableReason: "day_edited" }), "This day has a one-day workout edit");
   assert.equal(unavailableCopy({ ...recovery, dayName: "Tuesday", canSwap: false, unavailableReason: "fixed_day" }), "Fixed: linked next-morning knee check");
   assert.equal(unavailableCopy({ ...recovery, dayName: "Saturday", canSwap: false, unavailableReason: "fixed_day" }), "Fixed class day");
 });

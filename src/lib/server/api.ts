@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { ZodError } from "zod";
 import { PrescriptionValidationError, WorkoutConflictError } from "./session-prescription";
+import { DayWorkoutValidationError } from "./day-prescription";
 
 export class StaleWeekError extends Error {
   constructor() {
@@ -9,16 +10,27 @@ export class StaleWeekError extends Error {
   }
 }
 
+export class StaleDayError extends Error {
+  readonly code = "STALE_DAY";
+
+  constructor() {
+    super("This day changed. Review it again before editing.");
+    this.name = "StaleDayError";
+  }
+}
+
 const BAD_REQUEST_PATTERNS = [
   /(?:query parameter|input|field).+required/i,
   /\brequires?\b/i,
   /must be/i,
   /only future/i,
+  /past (?:training )?(?:days?|dates?) cannot be changed/i,
   /before the active program starts/i,
   /outside the active .+ range/i,
   /not prescribed/i,
   /already started or recorded/i,
   /no longer available/i,
+  /one-day workout edit/i,
   /cannot be swapped/i,
   /choose (?:again|two different dates)/i,
   /there is no swap available/i,
@@ -45,6 +57,7 @@ function operationalStatus(error: Error): { status: number; code: string; messag
 export function apiError(error: unknown): NextResponse {
   if (error instanceof WorkoutConflictError) return NextResponse.json({ error: { code: error.code, message: error.message, ...(error.slotId ? { slotId: error.slotId } : {}) } }, { status: 409 });
   if (error instanceof PrescriptionValidationError) return NextResponse.json({ error: { code: "INVALID_PRESCRIPTION", message: error.message } }, { status: 400 });
+  if (error instanceof DayWorkoutValidationError) return NextResponse.json({ error: { code: error.code, message: error.message } }, { status: 400 });
   if (error instanceof ZodError) {
     return NextResponse.json({ error: { code: "INVALID_INPUT", message: "Request input is invalid.", issues: error.issues } }, { status: 400 });
   }
@@ -53,6 +66,9 @@ export function apiError(error: unknown): NextResponse {
   }
   if (error instanceof StaleWeekError) {
     return NextResponse.json({ error: { code: "STALE_WEEK", message: error.message } }, { status: 409 });
+  }
+  if (error instanceof StaleDayError) {
+    return NextResponse.json({ error: { code: error.code, message: error.message } }, { status: 409 });
   }
   if (error instanceof Error) {
     const operational = operationalStatus(error);

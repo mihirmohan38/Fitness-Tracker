@@ -16,6 +16,7 @@ export function adjustmentDayName(day: WeekScheduleDay): string {
 export function unavailableCopy(day: WeekScheduleDay, sourceDate?: string): string | null {
   if (day.date === sourceDate) return "Selected day";
   if (day.unavailableReason === "past_or_today") return "Today or earlier";
+  if (day.unavailableReason === "day_edited") return "This day has a one-day workout edit";
   if (day.unavailableReason === "bundle_started") return "Training already started or recorded";
   if (day.unavailableReason === "fixed_day") return day.dayName === "Tuesday" ? "Fixed: linked next-morning knee check" : "Fixed class day";
   return null;

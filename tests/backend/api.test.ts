@@ -33,6 +33,31 @@ test("API reads Today, starts a block, saves a set, and records rest explicitly"
   assert.ok(Array.isArray(body.optionalBlocks));
   assert.ok(Array.isArray(body.completedBlocks));
 
+  const { PATCH: patchDayWorkouts } = await import("@/app/api/days/[date]/workouts/route");
+  const addResponse = await patchDayWorkouts(
+    new NextRequest("http://localhost/api/days/2026-09-07/workouts", {
+      method: "PATCH",
+      body: JSON.stringify({ expectedRevision: 0, operation: { type: "add", workoutKey: "lower_b" } }),
+      headers: { "Content-Type": "application/json" },
+    }),
+    { params: Promise.resolve({ date: "2026-09-07" }) },
+  );
+  assert.equal(addResponse.status, 200);
+  const dayChanged = await addResponse.json();
+  assert.equal(dayChanged.dayWorkoutRevision, 1);
+  assert.equal(dayChanged.optionalBlocks.some((block: { blockKey: string }) => block.blockKey === "lower_b"), true);
+
+  const staleDayResponse = await patchDayWorkouts(
+    new NextRequest("http://localhost/api/days/2026-09-07/workouts", {
+      method: "PATCH",
+      body: JSON.stringify({ expectedRevision: 0, operation: { type: "add", workoutKey: "upper_b" } }),
+      headers: { "Content-Type": "application/json" },
+    }),
+    { params: Promise.resolve({ date: "2026-09-07" }) },
+  );
+  assert.equal(staleDayResponse.status, 409);
+  assert.equal((await staleDayResponse.json()).error.code, "STALE_DAY");
+
   const { POST: postBlock } = await import("@/app/api/blocks/[id]/route");
   const startedResponse = await postBlock(
     new NextRequest(`http://localhost/api/blocks/${body.mainBlock.id}`, {

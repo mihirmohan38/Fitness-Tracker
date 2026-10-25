@@ -70,11 +70,11 @@ describe("workout execution data", () => {
   test("revisioned replacements preserve old actuals, reject stale writes, and export provenance", () => {
     const id = start();
     const original = bench(id, 1, 100);
-    const result = modifyPrescription(id, { expectedRevision: 0, operation: { type: "replace", slotId: "bench_press", exerciseKey: "back_squat", prescription: { sets: { min: 2, max: 2 } }, reason: "Equipment unavailable" } }, db);
+    const result = modifyPrescription(id, { expectedRevision: 0, operation: { type: "replace", slotId: "bench_press", exerciseKey: "hack_squat", prescription: { sets: { min: 2, max: 2 } }, reason: "Equipment unavailable" } }, db);
     assert.equal(result.prescriptionRevision, 1);
     const slot = result.prescription.slots.find((item) => item.slotId === "bench_press")!;
     assert.equal(slot.original!.key, "bench_press");
-    assert.equal(slot.effective.key, "back_squat");
+    assert.equal(slot.effective.key, "hack_squat");
     assert.equal(slot.provenance.kind, "replacement");
     assert.equal(slot.provenance.kind === "replacement" && slot.provenance.replacedAfterCompletedSets, 1);
     const before = db.$client.serialize();
@@ -86,13 +86,13 @@ describe("workout execution data", () => {
     assert.equal(getWeeklyReport("2026-09-14", "2026-09-14", db).sessions[0].blocks[0].sessionPrescription!.changes.length, 1);
     assert.equal(getExport(db).days[0].blocks[0].sessionPrescription!.changes.length, 1);
     assert.equal(mutateBlock(id, { action: "complete" }, db).completedBlocks.find((block) => block.id === id)!.status, "partial");
-    for (const setNumber of [1, 2]) writeSet({ blockId: id, exerciseKey: "back_squat", setNumber, loadMode: "external_weight", loadValue: 100, loadUnit: "lb", reps: 5, completed: true }, db);
+    for (const setNumber of [1, 2]) writeSet({ blockId: id, exerciseKey: "hack_squat", setNumber, loadMode: "external_weight", loadValue: 100, loadUnit: "lb", reps: 5, completed: true }, db);
     assert.equal(mutateBlock(id, { action: "complete" }, db).completedBlocks.find((block) => block.id === id)!.status, "complete");
   });
 
   test("add, extend, reorder, remove, and skip enforce evidence and warm-up invariants", () => {
     const id = start();
-    let state = modifyPrescription(id, { expectedRevision: 0, operation: { type: "add", exerciseKey: "back_squat", prescription: { sets: { min: 1, max: 1 } } } }, db);
+    let state = modifyPrescription(id, { expectedRevision: 0, operation: { type: "add", exerciseKey: "hack_squat", prescription: { sets: { min: 1, max: 1 } } } }, db);
     const added = state.prescription.slots.at(-1)!;
     assert.equal(added.countsTowardCompletion, false);
     state = modifyPrescription(id, { expectedRevision: 1, operation: { type: "update", slotId: added.slotId, prescription: { sets: { min: 2, max: 2 } } } }, db);
@@ -171,16 +171,16 @@ describe("workout execution data", () => {
 
   test("recorded evidence stays attached after an added exercise is replaced again", () => {
     const id = start();
-    const added = modifyPrescription(id, { expectedRevision: 0, operation: { type: "add", exerciseKey: "back_squat", prescription: { sets: { min: 2, max: 2 } } } }, db).prescription.slots.at(-1)!;
-    writeSet({ blockId: id, exerciseKey: "back_squat", setNumber: 1, loadMode: "external_weight", loadValue: 100, loadUnit: "lb", reps: 5, completed: true }, db);
-    const state = modifyPrescription(id, { expectedRevision: 1, operation: { type: "replace", slotId: added.slotId, exerciseKey: "leg_curl", prescription: { sets: { min: 2, max: 2 } } } }, db);
+    const added = modifyPrescription(id, { expectedRevision: 0, operation: { type: "add", exerciseKey: "hack_squat", prescription: { sets: { min: 2, max: 2 } } } }, db).prescription.slots.at(-1)!;
+    writeSet({ blockId: id, exerciseKey: "hack_squat", setNumber: 1, loadMode: "external_weight", loadValue: 100, loadUnit: "lb", reps: 5, completed: true }, db);
+    const state = modifyPrescription(id, { expectedRevision: 1, operation: { type: "replace", slotId: added.slotId, exerciseKey: "seated_leg_curl", prescription: { sets: { min: 2, max: 2 } } } }, db);
     const before = db.$client.serialize();
     assert.throws(() => modifyPrescription(id, { expectedRevision: 2, operation: { type: "remove_added", slotId: added.slotId } }, db), /unstarted added/);
     const order = state.prescription.slots.map((slot) => slot.slotId);
     [order[order.length - 1], order[order.length - 2]] = [order[order.length - 2], order[order.length - 1]];
     assert.throws(() => modifyPrescription(id, { expectedRevision: 2, operation: { type: "reorder", orderedSlotIds: order } }, db), /recorded exercises/);
     assert.deepEqual(db.$client.serialize(), before);
-    assert.equal(getBlock(id, db).block.actual.sets[0].exerciseKey, "back_squat");
+    assert.equal(getBlock(id, db).block.actual.sets[0].exerciseKey, "hack_squat");
   });
 });
 

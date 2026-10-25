@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { z } from "zod";
-import { apiError, StaleWeekError } from "../../src/lib/server/api";
+import { apiError, StaleDayError, StaleWeekError } from "../../src/lib/server/api";
 
 async function response(error: unknown) {
   const result = apiError(error);
@@ -34,9 +34,17 @@ test("apiError keeps validation and domain failures in the 4xx range", async () 
     status: 404,
     body: { error: { code: "NOT_FOUND", message: "Block not found." } },
   });
+  assert.deepEqual(await response(new Error("Past training days cannot be changed.")), {
+    status: 400,
+    body: { error: { code: "BAD_REQUEST", message: "Past training days cannot be changed." } },
+  });
   assert.deepEqual(await response(new StaleWeekError()), {
     status: 409,
     body: { error: { code: "STALE_WEEK", message: "This week changed. Review it again before swapping." } },
+  });
+  assert.deepEqual(await response(new StaleDayError()), {
+    status: 409,
+    body: { error: { code: "STALE_DAY", message: "This day changed. Review it again before editing." } },
   });
 });
 
