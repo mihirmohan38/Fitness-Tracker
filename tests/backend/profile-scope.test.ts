@@ -54,8 +54,8 @@ test("every data API handler resolves the signed-in profile before touching the 
   for (const file of files) {
     const source = readFileSync(file, "utf8");
     const handlers = source.match(/export async function (?:GET|POST|PUT|PATCH|DELETE)\b/g)?.length ?? 0;
-    const repositoryCalls = source.match(/await (?:get|mutate|modify|write|adjust)[A-Za-z]*\(/g)?.length ?? 0;
-    const scopedCalls = source.match(/await (?:get|mutate|modify|write|adjust)[A-Za-z]*\(userId\b/g)?.length ?? 0;
+    const repositoryCalls = source.match(/await (?:get|mutate|modify|write|adjust|publish)[A-Za-z]*\(/g)?.length ?? 0;
+    const scopedCalls = source.match(/await (?:get|mutate|modify|write|adjust|publish)[A-Za-z]*\(userId\b/g)?.length ?? 0;
     // The profile is resolved as the first statement, before the request body or parameters are read.
     const authFirst = source.match(/\{\n\s+try \{\n\s+const userId = \(await requireUser\(\)\)\.id;/g)?.length ?? 0;
     assert.ok(handlers > 0, `${file} exports no handler`);

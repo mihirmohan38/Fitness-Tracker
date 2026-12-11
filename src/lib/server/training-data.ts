@@ -1,5 +1,6 @@
-import { and, asc, desc, eq, gte, inArray, lt, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, lt, lte, ne, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 
 import { blockOnePlan, type BlockOnePlan, type PlanBlock } from "@/data/block-1";
 import { getDatabase, type TrainingDatabase } from "@/db/client";
@@ -34,7 +35,8 @@ import type {
   WeekScheduleDay,
   WeekScheduleResponse,
 } from "@/lib/contracts";
-import { StaleDayError, StaleWeekError } from "@/lib/server/api";
+import { NoActiveProgramError, PlanConflictError, StaleDayError, StaleWeekError } from "@/lib/server/api";
+import { validatePlan } from "@/lib/server/plan-validation";
 import {
   addCalendarDays,
   assertIsoDate,
@@ -102,7 +104,7 @@ export function assertDate(value: string): void {
 
 function activePlan(db: TrainingDatabase): BlockOnePlan {
   const row = db.select().from(programs).where(eq(programs.active, true)).get();
-  if (!row) throw new Error("No active training program. Run pnpm db:init.");
+  if (!row) throw new NoActiveProgramError();
   return parseJson<BlockOnePlan>(row.planJson, blockOnePlan);
 }
 
@@ -1035,6 +1037,45 @@ export function getWeeklyReport(from: string, to: string, suppliedDb?: TrainingD
     missingCalibrationFields,
     symptomNotes,
   };
+}
+
+/**
+ * Saves a plan and makes it the active one. Days from today on that hold no
+ * recorded work, note or one-day edit are released so they follow the new
+ * plan; every other stored day keeps the plan it was trained under.
+ */
+export function publishProgram(input: unknown, suppliedDb?: TrainingDatabase, today = chicagoDate()): { program: BlockOnePlan; lowerVariants: PlanBlock[] } {
+  const plan = validatePlan(input);
+  const planJson = JSON.stringify(plan);
+  const db = readyDb(suppliedDb);
+  db.$client.transaction(() => {
+    const existing = db.select().from(programs).where(eq(programs.id, plan.id)).get();
+    if (existing && !isDeepStrictEqual(JSON.parse(existing.planJson), JSON.parse(planJson))) throw new PlanConflictError(plan.id);
+    if (!existing) db.insert(programs).values({ id: plan.id, name: plan.name, version: plan.version, startsOn: plan.startsOn, planJson, active: false }).run();
+
+    const releasable = db.$client.prepare(`
+      select d.id from days d
+      where d.date >= ? and d.program_id <> ? and d.note is null
+        and d.workout_prescription_json is null and d.workout_prescription_revision = 0
+        and not exists (
+          select 1 from blocks b where b.day_id = d.id and (
+            b.status <> 'not_started' or b.replacement is not null or b.started_at is not null
+            or b.completed_at is not null or b.note is not null or b.session_prescription_json is not null
+            or b.prescription_revision <> 0
+            or exists (select 1 from sets s where s.block_id = b.id)
+            or exists (select 1 from activities a where a.block_id = b.id)
+          )
+        )
+    `).all(today, plan.id) as Array<{ id: string }>;
+    for (const day of releasable) {
+      db.delete(blocks).where(eq(blocks.dayId, day.id)).run();
+      db.delete(days).where(eq(days.id, day.id)).run();
+    }
+
+    db.update(programs).set({ active: false }).where(ne(programs.id, plan.id)).run();
+    db.update(programs).set({ active: true }).where(eq(programs.id, plan.id)).run();
+  }).immediate();
+  return getProgram(db);
 }
 
 export function getProgram(suppliedDb?: TrainingDatabase): { program: BlockOnePlan; lowerVariants: PlanBlock[] } {

@@ -5,7 +5,8 @@ import type { Sql } from "postgres";
 
 import { blockOnePlan, type BlockOnePlan, type PlanBlock } from "@/data/block-1";
 import type { ActivityEntry, ActivityWriteInput, ActivityWriteResponse, BlockMutationInput, BlockStatus, DayWorkoutMutationInput, DayWorkoutPrescription, DayWorkoutProvenance, ExerciseBaseline, HistoryDay, HistoryResponse, ProgramSummary, SetEntry, SetWriteInput, SetWriteResponse, TodayResponse, TrainingBlock, WeekAdjustmentInput, WeekAdjustmentResponse, WeekScheduleDay, WeekScheduleResponse, WeeklyReportResponse } from "@/lib/contracts";
-import { StaleDayError, StaleWeekError } from "@/lib/server/api";
+import { NoActiveProgramError, PlanConflictError, StaleDayError, StaleWeekError } from "@/lib/server/api";
+import { validatePlan } from "@/lib/server/plan-validation";
 import { createProductionDatabase, type ProductionQuerySql, type ProductionRootSql } from "@/lib/server/production-database";
 import { applyDayWorkoutOperation, createDayWorkoutPrescription, parseDayWorkoutPrescription, programWorkoutLibrary, resolvedDaySlots } from "./day-prescription";
 import { applySessionOperation, createSessionPrescription, parseSessionPrescription, programExerciseLibrary, requiredSessionChangesComplete, snapshotActivity, WorkoutConflictError, PrescriptionValidationError } from "./session-prescription";
@@ -59,7 +60,7 @@ function virtualBlockReference(id: string): { date: string; blockKey: string } |
   return { date: match[1], blockKey: match[2] };
 }
 
-async function activePlan(ctx: Context): Promise<BlockOnePlan> { const [row] = await query(ctx, "program")`select plan_json from programs where user_id=${ctx.userId}::uuid and active=true order by id limit 1` as Row[]; if (!row) throw new Error("No active training program."); return parse(row.plan_json, blockOnePlan); }
+async function activePlan(ctx: Context): Promise<BlockOnePlan> { const [row] = await query(ctx, "program")`select plan_json from programs where user_id=${ctx.userId}::uuid and active=true order by id limit 1` as Row[]; if (!row) throw new NoActiveProgramError(); return parse(row.plan_json, blockOnePlan); }
 function programSummary(plan: BlockOnePlan, date: string): ProgramSummary { const weekNumber = Math.floor(calendarDaysBetween(plan.startsOn, date) / 7) + 1; return { id: plan.id, name: plan.name, version: plan.version, startsOn: plan.startsOn, weekNumber, totalWeeks: plan.totalWeeks, isCalibration: plan.calibrationWeeks.includes(weekNumber) }; }
 async function rotationVariant(ctx: Context, plan: BlockOnePlan, originDate: string): Promise<string | null> {
   const rotation = rotationForDay(plan, calendarDayName(originDate));
@@ -181,7 +182,7 @@ async function readBulkProjection(ctx: Context, dates: string[]): Promise<BulkPr
     from blocks b join days d on d.user_id=b.user_id and d.id=b.day_id
     where b.user_id=${ctx.userId}::uuid and b.status='complete' and (
       b.block_key in ('lower_a','lower_b')
-      or b.block_key in (select jsonb_path_query(rp.plan_json, '$.rotations[*].variants[*].key') #>> '{}' from programs rp where rp.user_id=${ctx.userId}::uuid)
+      or b.block_key in (select jsonb_path_query(case when jsonb_typeof(rp.plan_json)='string' then (rp.plan_json #>> '{}')::jsonb else rp.plan_json end, '$.rotations[*].variants[*].key') #>> '{}' from programs rp where rp.user_id=${ctx.userId}::uuid)
     )
   ` as BulkStateRow[];
 
@@ -191,6 +192,7 @@ async function readBulkProjection(ctx: Context, dates: string[]): Promise<BulkPr
   const blocksByDate = new Map<string, Row[]>();
   const weekStates = new Map<string, WeekState>();
   const completions: RotationCompletion[] = [];
+  // A text driver parameter cast to jsonb can arrive as a JSON string scalar; the SQL above and parse() both accept either form.
 
   for (const row of rows) {
     if (row.row_kind === "day") {
@@ -201,7 +203,9 @@ async function readBulkProjection(ctx: Context, dates: string[]): Promise<BulkPr
       pushMap(blocksByDate, date, { ...row.payload, date });
     } else if (row.row_kind === "week") {
       const weekStart = textDate(row.payload.week_start) ?? row.group_key;
-      weekStates.set(`${row.payload.program_id}:${weekStart}`, weekStateFromRow(row.payload, weekStart, plans.get(String(row.payload.program_id))));
+      // Only weeks of a loaded plan are ever looked up; a week saved under another plan cannot be read with this one's rules.
+      const weekPlan = plans.get(String(row.payload.program_id));
+      if (weekPlan) weekStates.set(`${row.payload.program_id}:${weekStart}`, weekStateFromRow(row.payload, weekStart, weekPlan));
     } else if (row.row_kind === "lower") {
       completions.push({ date: textDate(row.payload.date) ?? row.group_key, blockKey: String(row.payload.block_key) });
     }
@@ -218,7 +222,7 @@ async function readBulkProjection(ctx: Context, dates: string[]): Promise<BulkPr
 }
 
 function requireProjectionPlan(projection: BulkProjection): BlockOnePlan {
-  if (!projection.plan) throw new Error("No active training program.");
+  if (!projection.plan) throw new NoActiveProgramError();
   return projection.plan;
 }
 
@@ -451,7 +455,7 @@ export async function mutateDayWorkouts(userId: string, date: string, input: Day
         (select id from programs where user_id=${ctx.userId}::uuid and active=true order by id limit 1)
       )
     ` as Row[];
-    if (!programRow) throw new Error("No active training program.");
+    if (!programRow) throw new NoActiveProgramError();
     const plan = parse<BlockOnePlan>(programRow.plan_json, blockOnePlan);
     const offset = calendarDaysBetween(plan.startsOn, date);
     if (offset < 0) throw new Error("Date is before the active program starts.");
@@ -536,7 +540,7 @@ async function materializeBlockForMutation(ctx: Context, id: string): Promise<Ro
     left join days d on d.user_id=p.user_id and d.program_id=p.id and d.date=${reference.date}::date
     where p.user_id=${ctx.userId}::uuid and p.id=coalesce((select program_id from days where user_id=${ctx.userId}::uuid and date=${reference.date}::date),(select id from programs where user_id=${ctx.userId}::uuid and active=true order by id limit 1))
   ` as Row[];
-  if (!programRow) throw new Error("No active training program.");
+  if (!programRow) throw new NoActiveProgramError();
   const plan = parse<BlockOnePlan>(programRow.plan_json, blockOnePlan);
   const offset = calendarDaysBetween(plan.startsOn, reference.date);
   if (offset < 0) throw new Error("Block not found.");
@@ -558,7 +562,7 @@ export async function getBlock(userId: string, id: string, options?: ProductionR
   const ctx = context(userId, options);
   const [row] = await query(ctx, "block-context")`
     select b.*,d.date,d.workout_prescription_json,d.workout_prescription_revision,p.plan_json,wa.mapping_json,
-      (select coalesce(jsonb_agg(jsonb_build_object('date', ld.date::text, 'blockKey', lb.block_key)), '[]'::jsonb) from blocks lb join days ld on ld.user_id=lb.user_id and ld.id=lb.day_id where lb.user_id=b.user_id and ld.date<d.date and lb.status='complete' and (lb.block_key in ('lower_a','lower_b') or lb.block_key in (select jsonb_path_query(p.plan_json, '$.rotations[*].variants[*].key') #>> '{}'))) as rotation_completions
+      (select coalesce(jsonb_agg(jsonb_build_object('date', ld.date::text, 'blockKey', lb.block_key)), '[]'::jsonb) from blocks lb join days ld on ld.user_id=lb.user_id and ld.id=lb.day_id where lb.user_id=b.user_id and ld.date<d.date and lb.status='complete' and (lb.block_key in ('lower_a','lower_b') or lb.block_key in (select jsonb_path_query(case when jsonb_typeof(p.plan_json)='string' then (p.plan_json #>> '{}')::jsonb else p.plan_json end, '$.rotations[*].variants[*].key') #>> '{}'))) as rotation_completions
     from blocks b join days d on d.user_id=b.user_id and d.id=b.day_id join programs p on p.user_id=d.user_id and p.id=d.program_id
     left join week_adjustments wa on wa.user_id=p.user_id and wa.program_id=p.id and wa.week_start=d.date-extract(dow from d.date)::int
     where b.user_id=${ctx.userId}::uuid and b.id=${id}` as Row[];
@@ -907,6 +911,50 @@ export async function getWeeklyReport(userId: string, from: string, to: string, 
     }
   }
   return { range: { from, to }, program: programSummary(sessions[0] ? projectionPlanForDate(projection, sessions[0].date) : plan, sessions[0]?.date ?? (to < plan.startsOn ? plan.startsOn : to)), requiredSummary, sessions, missingCalibrationFields, symptomNotes };
+}
+
+/**
+ * Saves a plan for this profile and makes it the active one. Days from today on
+ * that hold no recorded work, note or one-day edit are released so they follow
+ * the new plan; every other stored day keeps the plan it was trained under.
+ */
+export async function publishProgram(userId: string, input: unknown, options?: ProductionRepositoryOptions) {
+  const plan = validatePlan(input);
+  const planJson = JSON.stringify(plan);
+  const ctx = context(userId, options);
+  const today = chicagoDate();
+  await ctx.root.begin(async (transaction) => {
+    const tx = inTransaction(ctx, transaction);
+    await query(tx, "mutation")`select pg_advisory_xact_lock(hashtext('training-log:publish:' || ${ctx.userId}::text))`;
+    const [existing] = await query(tx, "mutation")`select plan_json = ${planJson}::jsonb as same from programs where user_id=${ctx.userId}::uuid and id=${plan.id} for update` as Row[];
+    if (existing && !existing.same) throw new PlanConflictError(plan.id);
+    if (!existing) {
+      await query(tx, "mutation")`insert into programs (user_id,id,name,version,starts_on,plan_json,active) values (${ctx.userId}::uuid,${plan.id},${plan.name},${plan.version},${plan.startsOn}::date,${planJson}::jsonb,false)`;
+    }
+    await query(tx, "mutation")`
+      with releasable as (
+        select d.id from days d
+        where d.user_id=${ctx.userId}::uuid and d.date >= ${today}::date and d.program_id <> ${plan.id} and d.note is null
+          and d.workout_prescription_json is null and d.workout_prescription_revision = 0
+          and not exists (
+            select 1 from blocks b where b.user_id=d.user_id and b.day_id=d.id and (
+              b.status <> 'not_started' or b.replacement is not null or b.started_at is not null
+              or b.completed_at is not null or b.note is not null or b.session_prescription_json is not null
+              or b.prescription_revision <> 0
+              or exists(select 1 from sets s where s.user_id=b.user_id and s.block_id=b.id)
+              or exists(select 1 from activities a where a.user_id=b.user_id and a.block_id=b.id)
+            )
+          )
+      ), released_blocks as (
+        delete from blocks b using releasable r where b.user_id=${ctx.userId}::uuid and b.day_id=r.id returning b.id
+      )
+      delete from days d using releasable r
+      where d.user_id=${ctx.userId}::uuid and d.id=r.id and (select count(*) from released_blocks) >= 0
+    `;
+    await query(tx, "mutation")`update programs set active=false where user_id=${ctx.userId}::uuid and active and id <> ${plan.id}`;
+    await query(tx, "mutation")`update programs set active=true where user_id=${ctx.userId}::uuid and id=${plan.id} and not active`;
+  });
+  return getProgram(userId, options);
 }
 
 export async function getProgram(userId: string, options?: ProductionRepositoryOptions) {

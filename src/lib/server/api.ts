@@ -2,11 +2,32 @@ import { NextResponse } from "next/server";
 import { ZodError } from "zod";
 import { PrescriptionValidationError, WorkoutConflictError } from "./session-prescription";
 import { DayWorkoutValidationError } from "./day-prescription";
+import { PlanValidationError } from "./plan-validation";
 
 export class StaleWeekError extends Error {
   constructor() {
     super("This week changed. Review it again before swapping.");
     this.name = "StaleWeekError";
+  }
+}
+
+/** The profile has no plan yet. Not a failure: the app shows an empty state for it. */
+export class NoActiveProgramError extends Error {
+  readonly code = "NO_PROGRAM";
+
+  constructor() {
+    super("No active training program. A plan has to be saved for this profile before training can be shown.");
+    this.name = "NoActiveProgramError";
+  }
+}
+
+/** A published plan is immutable: the same id cannot be saved again with different content. */
+export class PlanConflictError extends Error {
+  readonly code = "PLAN_CONFLICT";
+
+  constructor(id: string) {
+    super(`A different plan is already saved as "${id}". Published plans are never rewritten; save the change under a new id.`);
+    this.name = "PlanConflictError";
   }
 }
 
@@ -54,7 +75,7 @@ function operationalStatus(error: Error): { status: number; code: string; messag
   if (/timeout|timed out|ETIMEDOUT/i.test(detail)) {
     return { status: 504, code: "DATABASE_TIMEOUT", message: "The database timed out. Try again." };
   }
-  if (/ECONNREFUSED|ECONNRESET|ENETUNREACH|EHOSTUNREACH|57P0[123]|connection (?:closed|ended|refused)|DATABASE_URL is (?:required|missing)|No active training program/i.test(detail)) {
+  if (/ECONNREFUSED|ECONNRESET|ENETUNREACH|EHOSTUNREACH|57P0[123]|connection (?:closed|ended|refused)|DATABASE_URL is (?:required|missing)/i.test(detail)) {
     return { status: 503, code: "SERVICE_UNAVAILABLE", message: "The service is temporarily unavailable. Try again." };
   }
   return null;
@@ -66,6 +87,9 @@ export function apiError(error: unknown): NextResponse {
   if (error instanceof WorkoutConflictError) return NextResponse.json({ error: { code: error.code, message: error.message, ...(error.slotId ? { slotId: error.slotId } : {}) } }, { status: 409 });
   if (error instanceof PrescriptionValidationError) return NextResponse.json({ error: { code: "INVALID_PRESCRIPTION", message: error.message } }, { status: 400 });
   if (error instanceof DayWorkoutValidationError) return NextResponse.json({ error: { code: error.code, message: error.message } }, { status: 400 });
+  if (error instanceof PlanValidationError) return NextResponse.json({ error: { code: error.code, message: error.message, issues: error.issues } }, { status: 400 });
+  if (error instanceof PlanConflictError) return NextResponse.json({ error: { code: error.code, message: error.message } }, { status: 409 });
+  if (error instanceof NoActiveProgramError) return NextResponse.json({ error: { code: error.code, message: error.message } }, { status: 404 });
   if (error instanceof ZodError) {
     return NextResponse.json({ error: { code: "INVALID_INPUT", message: "Request input is invalid.", issues: error.issues } }, { status: 400 });
   }
