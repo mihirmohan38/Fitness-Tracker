@@ -63,47 +63,38 @@ Supabase Postgres while local behaviour remains unchanged.
 
 ## Sign-in and profiles
 
-A hosted deployment (one with `DATABASE_URL`) requires sign-in. Each person has
-a profile and sees only their own program and training evidence. The design is
-in [MULTI-USER-TDD.md](MULTI-USER-TDD.md).
+Hosted deployments require sign-in and are invite-only. Each person sees only
+their own data. Local development has no sign-in. Design:
+[MULTI-USER-TDD.md](MULTI-USER-TDD.md).
 
-One-time Supabase Auth setup, in the dashboard:
+### Supabase setup (once)
 
-1. **Authentication → URL Configuration**: set the Site URL to `SITE_URL` and add
-   `<SITE_URL>/auth/callback` to the redirect allow list. Add
-   `http://localhost:3000/auth/callback` if you test hosted mode locally.
-2. **Authentication → Providers → Google** (optional): enable it with an OAuth
-   client from Google Cloud whose authorised redirect URI is the callback URL
-   Supabase shows on that screen.
-3. **Authentication → Sign In / Providers**: turn **off** "Allow new users to
-   sign up" and leave anonymous sign-ins off. Identities are created only by
-   `pnpm profile:invite`. The app refuses to complete a first sign-in while
-   self-registration is on.
+In the Supabase dashboard, under Authentication:
 
-Supabase's built-in email sender is rate-limited to a few messages per hour.
-Configure custom SMTP before inviting more than a handful of people.
+1. **URL Configuration**: set the Site URL to your `SITE_URL` and add
+   `<SITE_URL>/auth/callback` to the redirect URLs.
+2. **Sign In / Providers**: turn off "Allow new users to sign up". Sign-in is
+   refused while it is on.
+3. **Google** (optional): enable it with a Google Cloud OAuth client whose
+   redirect URI is the callback URL Supabase shows.
 
-Profiles are managed from a trusted terminal with `DIRECT_URL`, `SUPABASE_URL`
-and `SUPABASE_SECRET_KEY` set:
+Set `DATABASE_URL` in every deployed Vercel environment. A deployment without
+it returns 503.
+
+### Managing people
+
+Run from a terminal with `DIRECT_URL`, `SUPABASE_URL` and `SUPABASE_SECRET_KEY`
+set:
 
 ```bash
-# Once, after the multi-user migration: give the pre-existing data its owner.
+# Once, on a database that had data before profiles: name its owner.
 pnpm profile:claim-owner owner@example.com
 
-# Invite a person. They get the current program and can sign in with this email.
+# Invite someone. They can then sign in with this email.
 pnpm profile:invite person@example.com "Display Name"
 ```
 
-Claim the owner profile before inviting the owner's email. Inviting first
-creates a second, empty profile for that address and the claim is then refused.
+Claim the owner before inviting the owner's email.
 
-`DATABASE_URL` must be set in every Vercel environment that is deployed,
-including Preview. A deployment without it returns 503 for every request.
-
-Row-level security is enabled on every table with no policies, which closes the
-Supabase Data API. The application is unaffected because it connects directly
-to Postgres. Do not add permissive policies without also reviewing
-`src/lib/server/production-data.ts`, where every statement is scoped by
-`user_id`.
-
-Local development has no sign-in: SQLite holds a single implicit profile.
+Supabase's built-in email sender allows only a few messages per hour; set up
+custom SMTP before inviting many people.
