@@ -1044,7 +1044,7 @@ export function getWeeklyReport(from: string, to: string, suppliedDb?: TrainingD
  * recorded work, note or one-day edit are released so they follow the new
  * plan; every other stored day keeps the plan it was trained under.
  */
-export function publishProgram(input: unknown, suppliedDb?: TrainingDatabase, today = chicagoDate()): { program: BlockOnePlan; lowerVariants: PlanBlock[] } {
+export function publishProgram(input: unknown, suppliedDb?: TrainingDatabase, today = chicagoDate()): ReturnType<typeof getProgram> {
   const plan = validatePlan(input);
   const planJson = JSON.stringify(plan);
   const db = readyDb(suppliedDb);
@@ -1078,9 +1078,10 @@ export function publishProgram(input: unknown, suppliedDb?: TrainingDatabase, to
   return getProgram(db);
 }
 
-export function getProgram(suppliedDb?: TrainingDatabase): { program: BlockOnePlan; lowerVariants: PlanBlock[] } {
+export function getProgram(suppliedDb?: TrainingDatabase): { program: BlockOnePlan; lowerVariants: PlanBlock[]; rotations: Array<{ day: string; variants: PlanBlock[] }> } {
   const program = activePlan(readyDb(suppliedDb));
-  return { program, lowerVariants: planRotations(program).flatMap((rotation) => rotation.variants) };
+  const rotations = planRotations(program).map((rotation) => ({ day: rotation.day, variants: rotation.variants }));
+  return { program, lowerVariants: rotations.flatMap((rotation) => rotation.variants), rotations };
 }
 
 export function getExport(suppliedDb?: TrainingDatabase) {

@@ -959,7 +959,8 @@ export async function publishProgram(userId: string, input: unknown, options?: P
 
 export async function getProgram(userId: string, options?: ProductionRepositoryOptions) {
   const program = await activePlan(context(userId, options));
-  return { program, lowerVariants: planRotations(program).flatMap((rotation) => rotation.variants) };
+  const rotations = planRotations(program).map((rotation) => ({ day: rotation.day, variants: rotation.variants }));
+  return { program, lowerVariants: rotations.flatMap((rotation) => rotation.variants), rotations };
 }
 
 export async function getExport(userId: string, options?: ProductionRepositoryOptions) {

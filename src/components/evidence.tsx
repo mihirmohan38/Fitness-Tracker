@@ -5,7 +5,7 @@ import { useRef, useState } from "react";
 import type { HistoryDay, HistoryResponse, PrescriptionActivity, SessionActivitySlot, TrainingBlock, WeeklyReportResponse } from "@/lib/contracts";
 import { downloadJson, useResource } from "@/lib/client/api";
 import { chicagoDate, clock, dateLabel, loadLabel, target, weekRange } from "@/lib/client/format";
-import { ErrorNotice, Loading, PageShell, Status } from "@/components/ui";
+import { ErrorNotice, Loading, PageShell, ResourceError, Status } from "@/components/ui";
 import { movedFrom } from "@/lib/client/week-adjustment";
 import styles from "./evidence.module.css";
 
@@ -36,11 +36,11 @@ export function Review() {
   const [exportError, setExportError] = useState("");
   const exporting = useRef(false);
   async function exportData(all = false) { if (exporting.current) return; exporting.current = true; setExportMessage("Preparing JSON…"); setExportError(""); try { await downloadJson(all ? "/api/export" : `/api/reports/weekly?from=${range.from}&to=${range.to}`, all ? "training-log-export.json" : `training-week-${range.from}.json`); setExportMessage(all ? "All training data exported." : "Week JSON exported."); } catch (reason) { setExportMessage(""); setExportError(`Export not completed. ${(reason as Error).message}`); } finally { exporting.current = false; } }
-  const { data, error, reload } = useResource<WeeklyReportResponse>(`/api/reports/weekly?from=${range.from}&to=${range.to}`);
+  const { data, error, errorCode, reload } = useResource<WeeklyReportResponse>(`/api/reports/weekly?from=${range.from}&to=${range.to}`);
   const upcoming = data?.sessions.filter((day) => day.date > chicagoDate()).flatMap((day) => day.blocks).filter((block) => block.required && block.status === "not_started").length ?? 0;
   return <PageShell title="Weekly review" subtitle={data ? `${data.program.name} · Week ${data.program.weekNumber}${data.program.isCalibration ? " · Calibration" : ""}` : "Your training evidence"} wide>
     <form className={styles.range} onSubmit={(event) => { event.preventDefault(); setRange({ from, to }); }}><label><span>From</span><input type="date" required value={from} max={to} onChange={(event) => setFrom(event.target.value)} /></label><label><span>To</span><input type="date" required value={to} min={from} onChange={(event) => setTo(event.target.value)} /></label><button className="button secondary">View period</button></form>
-    {error ? <ErrorNotice message={error} retry={reload} /> : !data ? <Loading label="Preparing your evidence…" /> : <>
+    {error ? <ResourceError message={error} code={errorCode} retry={reload} /> : !data ? <Loading label="Preparing your evidence…" /> : <>
       <div className={`button-row ${styles.exportActions}`}><a href={`/api/reports/weekly?from=${range.from}&to=${range.to}`} className="button primary" download={`training-week-${range.from}.json`} onClick={(event) => { event.preventDefault(); exportData(); }}>Export week JSON</a><a href="/api/export" className="button secondary" download onClick={(event) => { event.preventDefault(); exportData(true); }}>Export all data</a></div>
       <p className={styles.exportNote}>Exports preserve the frozen prescription, replacements, additions, skips, and recorded actuals.</p>
       {exportMessage && <p role="status" className="small muted" style={{ marginTop: 10 }}>{exportMessage}</p>}{exportError && <ErrorNotice message={exportError} />}

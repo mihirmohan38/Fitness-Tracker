@@ -3,11 +3,12 @@ import test from "node:test";
 
 import type { Sql } from "postgres";
 
-import { claimOwnerProfile, inviteProfile, ownerIsUnclaimed } from "@/db/profile-admin";
+import { claimOwnerProfile, inviteProfile, ownerIsUnclaimed, savePlanForProfile } from "@/db/profile-admin";
 import { getToday } from "@/lib/server/production-data";
 import type { ProductionRootSql } from "@/lib/server/production-database";
 import { findProfileByAuthUser, linkInvitedProfile } from "@/lib/server/profiles";
 
+import { customPlanInput } from "../fixtures/custom-plan";
 import { TEST_USER_ID, hasPostgresTestDatabase, withIsolatedPostgres } from "./postgres-test-database";
 
 const AUTH_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -25,9 +26,14 @@ test("an invitation creates a usable profile once and is safe to repeat", {
 
     const [row] = await sql`select email,display_name,auth_user_id from profiles where id=${first.profileId}::uuid`;
     assert.deepEqual({ ...row }, { email: "new.person@example.test", display_name: "New Person", auth_user_id: null });
-    const programs = await sql`select active from programs where user_id=${first.profileId}::uuid`;
-    assert.deepEqual(programs.map((program) => program.active), [true]);
-    assert.ok((await getToday(first.profileId, "2026-09-07", { sql })).mainBlock);
+    // A new profile has no plan until one is saved for it.
+    assert.deepEqual([...await sql`select id from programs where user_id=${first.profileId}::uuid`], []);
+    await assert.rejects(getToday(first.profileId, "2026-12-14", { sql }), (error) => (error as { code?: string }).code === "NO_PROGRAM");
+
+    assert.deepEqual(await savePlanForProfile(sql, "New.Person@example.test", customPlanInput), { name: "Push Pull Legs", version: "v1" });
+    assert.equal((await getToday(first.profileId, "2026-12-14", { sql })).mainBlock?.blockKey, "push");
+    await assert.rejects(savePlanForProfile(sql, "nobody@example.test", customPlanInput), /Invite them first/);
+    await assert.rejects(savePlanForProfile(sql, "new.person@example.test", { ...customPlanInput, startsOn: "2026-12-14" }), /startsOn must be a Sunday/);
 
     await assert.rejects(inviteProfile(sql, "not-an-email"), /valid email/);
   });

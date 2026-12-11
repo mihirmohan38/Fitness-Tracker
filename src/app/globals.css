@@ -95,6 +95,8 @@ button { border:0; }
 .plain-list { list-style:none; margin:0; padding:0; }
 .plain-list > li { border-bottom:1px solid var(--line); padding:15px 0; }
 .plain-list > li:last-child { border-bottom:0; }
+.empty-plan { padding:16px 0; border-top:1px solid var(--line-strong); border-bottom:1px solid var(--line); font-size:.9375rem; }
+.empty-plan-label { margin-bottom:4px; color:var(--ink-muted); font-size:.75rem; font-weight:650; letter-spacing:.12em; text-transform:uppercase; }
 .notice { padding:14px 16px; border-left:3px solid var(--action); background:#edf4ff; border-radius:0 6px 6px 0; font-size:.9375rem; }
 .notice.error { border-color:var(--danger); background:#fff2f1; }
 .notice.warning { border-color:var(--timing); background:#fff7e9; }

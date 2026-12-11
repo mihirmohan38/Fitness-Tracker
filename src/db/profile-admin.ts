@@ -6,7 +6,7 @@ import { z } from "zod";
 
 import { FIRST_PROFILE_ID } from "@/lib/server/runtime-mode";
 
-import { publishProductionProgram } from "./production-seed";
+import { publishProgram } from "@/lib/server/production-data";
 
 const emailSchema = z.string().trim().toLowerCase().pipe(z.email().max(254));
 const PLACEHOLDER_OWNER_EMAIL = "owner@placeholder.invalid";
@@ -23,20 +23,26 @@ export interface InviteResult {
 }
 
 /**
- * Creates the invitation (a profile row) and gives a profile that has no
- * program yet the current published one. Safe to repeat: an existing
- * invitation is kept, and a profile that already has a program is not touched.
+ * Creates the invitation (a profile row). The profile starts with no plan; save
+ * one with `savePlanForProfile` or let the person save their own. Safe to
+ * repeat: an existing invitation is kept.
  */
 export async function inviteProfile(sql: Sql, rawEmail: string, displayName: string | null = null): Promise<InviteResult> {
   const email = parseEmail(rawEmail);
   const [existing] = await sql<Array<{ id: string }>>`select id from profiles where email=${email}`;
-  const profileId = existing?.id ?? randomUUID();
-  if (!existing) {
-    await sql`insert into profiles (id,email,display_name) values (${profileId}::uuid,${email},${displayName})`;
-  }
-  const [programs] = await sql<Array<{ count: number }>>`select count(*)::int as count from programs where user_id=${profileId}::uuid`;
-  if (!programs || programs.count === 0) await publishProductionProgram(sql, profileId);
-  return { profileId, created: !existing };
+  if (existing) return { profileId: existing.id, created: false };
+  const profileId = randomUUID();
+  await sql`insert into profiles (id,email,display_name) values (${profileId}::uuid,${email},${displayName})`;
+  return { profileId, created: true };
+}
+
+/** Saves a plan for the profile with this email and makes it active. Returns the plan's name and version. */
+export async function savePlanForProfile(sql: Sql, rawEmail: string, plan: unknown): Promise<{ name: string; version: string }> {
+  const email = parseEmail(rawEmail);
+  const [profile] = await sql<Array<{ id: string }>>`select id from profiles where email=${email}`;
+  if (!profile) throw new Error("No profile has that email address. Invite them first.");
+  const { program } = await publishProgram(profile.id, plan, { sql });
+  return { name: program.name, version: program.version };
 }
 
 /** True until `claimOwnerProfile` has run: pre-existing data still has no real owner. */

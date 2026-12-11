@@ -1,6 +1,6 @@
 /**
- * Invites one person: creates their profile with the current program and their
- * Supabase sign-in identity. They can then sign in with that email address
+ * Invites one person: creates their profile and their Supabase sign-in
+ * identity. The profile starts with no plan (see profile:publish-plan). They can then sign in with that email address
  * (magic link or Google).
  *
  *   pnpm profile:invite person@example.com ["Display Name"]

@@ -89,24 +89,26 @@ export async function settleLatestRequest<T>(
   pending: Promise<T>,
   ticket: LatestRequestTicket,
   onData: (data: T) => void,
-  onError: (message: string) => void,
+  onError: (message: string, code?: string) => void,
 ) {
   try {
     const result = await pending;
     if (ticket.isCurrent()) onData(result);
   } catch (reason) {
     if (!ticket.isCurrent() || (reason instanceof Error && reason.name === "AbortError")) return;
-    onError(reason instanceof Error ? reason.message : "Could not complete this request. Try again.");
+    onError(reason instanceof Error ? reason.message : "Could not complete this request. Try again.", reason instanceof RequestError ? reason.code : undefined);
   }
 }
 
 export function useResource<T>(url: string) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState("");
+  const [errorCode, setErrorCode] = useState<string | undefined>(undefined);
   const [revision, setRevision] = useState(0);
   const coordinator = useRef(createLatestRequestCoordinator());
   const reload = useCallback(() => {
     setError("");
+    setErrorCode(undefined);
     setRevision((n) => n + 1);
   }, []);
   useEffect(() => {
@@ -114,12 +116,12 @@ export function useResource<T>(url: string) {
     void settleLatestRequest(
       request<T>(url),
       ticket,
-      (result) => { setData(result); setError(""); },
-      setError,
+      (result) => { setData(result); setError(""); setErrorCode(undefined); },
+      (message, code) => { setError(message); setErrorCode(code); },
     );
     return ticket.cancel;
   }, [url, revision]);
-  return { data, setData, error, reload };
+  return { data, setData, error, errorCode, reload };
 }
 
 export function useNow() {

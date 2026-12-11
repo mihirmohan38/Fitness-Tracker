@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import type { TodayResponse, TrainingBlock } from "@/lib/contracts";
 import { request, useResource } from "@/lib/client/api";
 import { blockHref, chicagoDate, dateLabel, target } from "@/lib/client/format";
-import { ErrorNotice, Loading, Modal, Navigation } from "@/components/ui";
+import { ErrorNotice, Loading, Modal, Navigation, ResourceError } from "@/components/ui";
 import { TrainingWeek } from "@/components/training-week";
 import { trainingFocus } from "@/lib/client/training-week";
 import { movedFrom } from "@/lib/client/week-adjustment";
@@ -14,7 +14,7 @@ import styles from "./today.module.css";
 
 export function Today({ initialDate }: { initialDate?: string }) {
   const [date, setDate] = useState(() => initialDate ?? chicagoDate());
-  const { data, setData, error, reload } = useResource<TodayResponse>(`/api/today?date=${date}`);
+  const { data, setData, error, errorCode, reload } = useResource<TodayResponse>(`/api/today?date=${date}`);
   const [preview, setPreview] = useState<TrainingBlock | null>(null);
   const [workoutIntent, setWorkoutIntent] = useState<DayWorkoutIntent | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -50,7 +50,7 @@ export function Today({ initialDate }: { initialDate?: string }) {
     {currentData ? <TrainingWeek date={date} plan={currentData.program} schedule={currentData.weekSchedule} onChange={chooseDate} disabled={!!busy} onBusyChange={(pending) => setBusy(pending ? "week-adjustment" : null)} onScheduleChange={refreshScheduleDay} /> : !error && <Loading label="Loading training week…" />}
     {saveNotice && <p className={styles.saveNotice} role="status">{saveNotice}</p>}
     {saveError && <ErrorNotice message={saveError} retry={() => { setSaveError(""); reload(); }} />}
-    {error ? <ErrorNotice message={error} retry={reload} /> : !currentData ? <Loading /> : <>
+    {error ? <ResourceError message={error} code={errorCode} retry={reload} /> : !currentData ? <Loading /> : <>
       <section className={styles.titleArea} aria-labelledby="today-title"><h1 id="today-title">Today.</h1><p><strong>{currentData.progress.requiredCompleted}</strong> of {currentData.progress.requiredTotal} required blocks complete</p></section>
       <section className={styles.rail} aria-label="Today's training blocks">
         {currentData.mainBlock ? <BlockCard block={currentData.mainBlock} current start={start} preview={setPreview} busy={busy} editWorkout={editableDay ? setWorkoutIntent : undefined} /> : <div className={styles.emptyState}><h2>Required work is recorded</h2><p>Review completed blocks below.</p></div>}
