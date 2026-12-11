@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { blockOnePlan } from "@/data/block-1";
-import { PlanValidationError, validatePlan } from "@/lib/server/plan-validation";
-import { movableDates, planRotations, rotationVariantBefore } from "@/lib/week-schedule";
+import { PlanValidationError, unstartableWorkouts, validatePlan } from "@/lib/server/plan-validation";
+import { movableDates, planRotations, releaseCutoff, resolvedBlocksForDate, rotationVariantBefore } from "@/lib/week-schedule";
 
 import { customPlanInput } from "../fixtures/custom-plan";
 
@@ -73,6 +73,125 @@ test("movement, rotation and pin rules are enforced", () => {
   rejects((plan) => { plan.pinnedVariants = { "2026-12-16": "legs" }; }, /not a variant of a wednesday rotation/);
   rejects((plan) => { plan.pinnedVariants = { "2026-12-17": "pull_speed" }; }, /not a variant of a thursday rotation/);
   assert.equal(validatePlan({ ...clone(), pinnedVariants: { "2026-12-16": "pull_speed" } }).pinnedVariants?.["2026-12-16"], "pull_speed");
+});
+
+test("activities the workout screen would refuse are rejected at save time", () => {
+  const exerciseOf = (plan: Record<string, any>) => plan.schedule.monday[0].activities[0]; // eslint-disable-line @typescript-eslint/no-explicit-any
+  rejects((plan) => { exerciseOf(plan).restSeconds = 1200; }, /schedule\.monday\.0\.activities\.0\.restSeconds/);
+  rejects((plan) => { exerciseOf(plan).sets = { min: 3, max: 12 }; }, /schedule\.monday\.0\.activities\.0\.sets/);
+  rejects((plan) => { exerciseOf(plan).reps = { min: 0, max: 0 }; }, /schedule\.monday\.0\.activities\.0\.reps/);
+  rejects((plan) => { exerciseOf(plan).guidance = { cues: ["a", "b", "c", "d"] }; }, /guidance\.cues/);
+  rejects((plan) => { exerciseOf(plan).guidance = { cues: ["a"], video: { title: "t", source: "s", url: "https://vimeo.com/123" } }; }, /guidance\.video\.url: Video must use an HTTPS YouTube URL\.$/);
+  // A warm-up or run is checked by the same rules once the workout starts.
+  rejects((plan) => { plan.schedule.saturday[0].activities[0].restSeconds = 1200; plan.schedule.monday[1].activities[0].restSeconds = 1200; }, /restSeconds/);
+  const youtube = clone();
+  youtube.schedule.monday[0].activities[0].guidance = { cues: ["Brace"], video: { title: "Bench", source: "Coach", url: "https://www.youtube.com/watch?v=abc" } };
+  assert.equal(validatePlan(youtube).schedule.monday[0].activities[0].guidance?.cues[0], "Brace");
+});
+
+test("every workout of a valid plan can be started, and a failure names the workout", async () => {
+  const { createSessionPrescription, parseSessionPrescription } = await import("@/lib/server/session-prescription");
+  const plan = validatePlan(customPlanInput);
+  for (const block of [...Object.values(plan.schedule).flat(), ...plan.rotations!.flatMap((rotation) => rotation.variants)]) {
+    assert.ok(parseSessionPrescription(JSON.parse(JSON.stringify(createSessionPrescription(plan, block)))), block.key);
+  }
+  assert.deepEqual(unstartableWorkouts(plan), []);
+  // The schema already refuses these values; the final check is a backstop for anything it misses.
+  const broken = structuredClone(plan);
+  broken.rotations![0].variants[2].activities[0].restSeconds = 1200;
+  assert.deepEqual(unstartableWorkouts(broken), ['rotations.wednesday.pull_speed: workout "Pull (speed)" cannot be started: Stored session prescription targets are invalid.']);
+});
+
+test("a workout that moves on one day must move on every day it is scheduled", () => {
+  rejects((plan) => { plan.schedule.friday.push(plan.schedule.monday[0]); }, /"push" moves in a week swap on monday but is fixed on friday/);
+  rejects((plan) => { plan.movement.saturday = ["mobility"]; }, /"mobility" moves in a week swap on saturday but is fixed on monday/);
+  // A fixed copy on a day that can never be swapped is fine: nothing can be moved onto that day.
+  const fixedOnUnswappableDay = clone();
+  fixedOnUnswappableDay.schedule.saturday = [fixedOnUnswappableDay.schedule.monday[0], ...fixedOnUnswappableDay.schedule.saturday];
+  assert.ok(validatePlan(fixedOnUnswappableDay).schedule.saturday.some((workout) => workout.key === "push"));
+  // Moving on both days is fine.
+  const both = clone();
+  both.schedule.friday.push(both.schedule.monday[0]);
+  both.movement.friday = ["legs", "push"];
+  assert.deepEqual(validatePlan(both).movement?.friday, ["legs", "push"]);
+});
+
+test("a stored plan with a workout movable on one day and fixed on another never shows it twice", () => {
+  const plan = validatePlan(customPlanInput);
+  // Bypasses the validator, as a plan stored before the rule existed would.
+  plan.schedule.wednesday = [...plan.schedule.wednesday, plan.schedule.monday[0]];
+  const swapped = { "2026-12-14": { originDate: "2026-12-16", lowerVariant: "pull_heavy" }, "2026-12-16": { originDate: "2026-12-14" } };
+  const wednesday = resolvedBlocksForDate("2026-12-13", "2026-12-16", swapped, "pull_heavy", plan);
+  assert.deepEqual(wednesday.map((item) => [item.block.key, item.role, item.plannedDate]), [["push", "movable_bundle", "2026-12-14"]]);
+});
+
+test("rotation variant keys are unique to one rotation", () => {
+  rejects((plan) => {
+    plan.schedule.friday = [plan.rotations[0].variants[0]];
+    plan.movement.friday = ["pull_heavy"];
+    plan.rotations.push({ day: "friday", variants: [plan.rotations[0].variants[0], plan.rotations[0].variants[1]] });
+  }, /"pull_heavy" is a variant of more than one rotation/);
+  rejects((plan) => { plan.schedule.monday.push(plan.rotations[0].variants[1]); }, /belongs to the wednesday rotation/);
+  rejects((plan) => { plan.rotations[0].variants[1].kind = "running"; }, /rotations\.wednesday: every variant must have the same kind/);
+});
+
+test("a plan read back from the app can be saved again", () => {
+  const once = validatePlan(customPlanInput);
+  assert.deepEqual(validatePlan(once), once, "validatePlan is idempotent");
+  const read = structuredClone(once) as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+  read.schedule.monday[0].activities[0].baseline = { status: "available", basis: "logged_actual", label: "Last logged" };
+  read.schedule.saturday[0].activities[0].baseline = { status: "missing" };
+  const resaved = validatePlan({ ...read, id: "ppl-copy" });
+  assert.equal(resaved.schedule.monday[0].activities[0].baseline?.status, "missing", "a supplied baseline is discarded and regenerated");
+  assert.equal(resaved.schedule.saturday[0].activities[0].baseline, undefined, "only exercises carry a baseline");
+});
+
+test("pinned variants cannot be dated before the plan starts", () => {
+  rejects((plan) => { plan.pinnedVariants = { "2026-12-09": "pull_speed" }; }, /pinnedVariants\.2026-12-09: the date is before startsOn/);
+  assert.equal(validatePlan({ ...clone(), pinnedVariants: { "2030-01-02": "pull_speed" } }).pinnedVariants?.["2030-01-02"], "pull_speed", "dates after totalWeeks are allowed");
+});
+
+test("details are limited to what the screens can show", () => {
+  const flexibility = (holds: unknown) => ({
+    key: "flexibility", name: "Flexibility", kind: "flexibility", category: "later", required: true, estimatedMinutes: 12, summary: "Holds",
+    activities: [{ key: "flexibility_routine", name: "Flexibility routine", type: "flexibility", optional: false, details: { holds } }],
+  });
+  const hold = (index: number, side: unknown = null) => ({ key: `hold_${index}`, name: `Hold ${index}`, side });
+  const eight = Array.from({ length: 8 }, (_, index) => hold(index));
+  assert.equal(validatePlan({ ...clone(), schedule: { ...clone().schedule, sunday: [flexibility(eight)] } }).schedule.sunday[0].key, "flexibility");
+  rejects((plan) => { plan.schedule.sunday = [flexibility(eight.slice(0, 4))]; }, /exactly 8 holds/);
+  rejects((plan) => { plan.schedule.sunday = [flexibility([...eight.slice(0, 7), hold(7, "both")])]; }, /exactly 8 holds/);
+  rejects((plan) => { plan.schedule.sunday = [flexibility([...eight.slice(0, 7), { name: "No key", side: null }])]; }, /exactly 8 holds/);
+
+  rejects((plan) => { plan.schedule.monday[1].activities[0].details = { rounds: 0 }; }, /details\.rounds/);
+  rejects((plan) => { plan.schedule.monday[1].activities[0].details = { rounds: 2.5 }; }, /details\.rounds/);
+  rejects((plan) => { plan.schedule.monday[1].activities[0].details = { rounds: 31 }; }, /details\.rounds/);
+  const rounds = clone();
+  rounds.schedule.monday[1].activities[0].details = { rounds: 30 };
+  rounds.schedule.saturday[0].activities[0].details = { rounds: 30 };
+  assert.equal(validatePlan(rounds).schedule.monday[1].activities[0].details?.rounds, 30);
+
+  // `details` itself is level 1; each object or array inside it adds a level.
+  const nested = (depth: number): unknown => depth === 0 ? "leaf" : { next: nested(depth - 1) };
+  const six = clone();
+  six.schedule.monday[1].activities[0].details = nested(6) as Record<string, unknown>;
+  six.schedule.saturday[0].activities[0].details = nested(6) as Record<string, unknown>;
+  assert.ok(validatePlan(six), "details nested six levels deep are allowed");
+  rejects((plan) => { plan.schedule.monday[1].activities[0].details = nested(7); }, /details: nested more than 6 levels/);
+  let deep: unknown = "leaf";
+  for (let level = 0; level < 100_000; level += 1) deep = [deep];
+  assert.throws(() => validatePlan({ ...clone(), schedule: { monday: [{ ...clone().schedule.friday[0], activities: [{ ...clone().schedule.friday[0].activities[0], details: { deep } }] }] } }), (error) => error instanceof PlanValidationError && /nested too deeply/.test(error.issues.join(" ")));
+});
+
+test("a revision releases stored days from the later of its start and today in either plan's zone", () => {
+  // 2026-12-14 02:00 in Singapore is still 2026-12-13 in Chicago.
+  const instant = new Date("2026-12-13T18:00:00Z");
+  const chicago = { startsOn: "2026-12-06", timezone: "America/Chicago" };
+  const singapore = { startsOn: "2026-12-06", timezone: "Asia/Singapore" };
+  assert.equal(releaseCutoff(chicago, singapore, instant), "2026-12-14", "moving from Singapore to Chicago");
+  assert.equal(releaseCutoff(singapore, chicago, instant), "2026-12-14", "moving from Chicago to Singapore");
+  assert.equal(releaseCutoff(chicago, null, instant), "2026-12-13", "no plan was active");
+  assert.equal(releaseCutoff({ ...chicago, startsOn: "2026-12-20" }, singapore, instant), "2026-12-20", "a plan that starts later");
 });
 
 test("oversized and non-object input is rejected", () => {

@@ -69,6 +69,16 @@ export function planToday(plan?: { timezone?: string } | null, now?: Date): stri
   return `${part("year")}-${part("month")}-${part("day")}`;
 }
 
+/**
+ * The first date a newly saved plan takes over untouched stored days: the
+ * later of its `startsOn` and today, taking today in whichever of the old and
+ * new plans' zones is further ahead. Days before it keep the plan they were
+ * stored under, so a plan that starts later never orphans an earlier day.
+ */
+export function releaseCutoff(next: { startsOn: string; timezone?: string }, previous: { timezone?: string } | null, now?: Date): string {
+  return [next.startsOn, planToday(next, now), ...(previous ? [planToday(previous, now)] : [])].sort().at(-1)!;
+}
+
 export function chicagoDate(now?: Date): string {
   return planToday(null, now);
 }
@@ -251,7 +261,9 @@ export function resolvedBlocksForDate(
     ? bundleBlocks({ ...origin, ...(rotationForDay(plan, calendarDayName(origin.originDate)) ? { lowerVariant: origin.lowerVariant ?? unresolvedVariant ?? undefined } : {}) }, plan)
       .map((block) => ({ block, plannedDate: origin.originDate, scheduledDate, role: "movable_bundle" as const }))
     : [];
-  return [...movable, ...dateBoundBlocks(scheduledDate, plan, isMovable ? undefined : unresolvedVariant)];
+  // A stored plan may list a key as movable on one day and fixed on another; the date can hold it only once.
+  const moved = new Set(movable.map((item) => item.block.key));
+  return [...movable, ...dateBoundBlocks(scheduledDate, plan, isMovable ? undefined : unresolvedVariant).filter((item) => !moved.has(item.block.key))];
 }
 
 export function mappingChangedDates(weekStart: string, left: WeekMapping, right: WeekMapping, plan?: BlockOnePlan): [string, string] {

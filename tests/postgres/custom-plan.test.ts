@@ -1,14 +1,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import type { Sql } from "postgres";
+import postgres, { type Sql } from "postgres";
 
 import { publishProductionProgram } from "@/db/production-seed";
 import { adjustWeek, getHistory, getProgram, getToday, getWeekSchedule, mutateBlock, publishProgram } from "@/lib/server/production-data";
 
 import { customPlanInput } from "../fixtures/custom-plan";
 import {
+  aDayOnAnotherPlanCannotBeSwappedOrUndone,
+  aFixedRotationDayShowsTheSameVariantInTheWeekAndToday,
+  aPlanReadFromTheAppCanBeSavedAgain,
+  aRevisionStartingLaterKeepsEarlierDaysOnTheOldPlan,
   customPlanRunsOnItsOwnDays,
+  everyWorkoutOfAPlanCanBeStarted,
+  revisedPlan,
   revisingAPlanKeepsRecordedDaysAndUpdatesUntouchedOnes,
   swapsFollowThePlansMovementRules,
   threeWayRotationAdvancesOnCompletion,
@@ -26,13 +32,13 @@ const repositoryFor = (sql: Sql, userId: string): PlanRepository => ({
 });
 
 /** A new profile with no plan, next to the owner who has Block 1. */
-async function scenario(run: (repository: PlanRepository, sql: Sql) => Promise<void>): Promise<void> {
+async function scenario(run: (repository: PlanRepository, sql: Sql, connectionString: string) => Promise<void>): Promise<void> {
   process.env.TRAINING_LOG_TEST_TODAY = "2026-12-13";
   try {
-    await withIsolatedPostgres(async ({ sql }) => {
+    await withIsolatedPostgres(async ({ sql, connectionString }) => {
       await publishProductionProgram(sql, TEST_USER_ID);
       await createProfile(sql, OTHER_USER_ID, "other@example.test");
-      await run(repositoryFor(sql, OTHER_USER_ID), sql);
+      await run(repositoryFor(sql, OTHER_USER_ID), sql, connectionString);
     });
   } finally {
     delete process.env.TRAINING_LOG_TEST_TODAY;
@@ -45,6 +51,11 @@ test("a custom plan runs on its own days with its own workouts", options, () => 
 test("a three-way rotation advances on completion and wraps", options, () => scenario(threeWayRotationAdvancesOnCompletion));
 test("week swaps follow the plan's movement rules", options, () => scenario(swapsFollowThePlansMovementRules));
 test("revising a plan keeps recorded days and updates untouched ones", options, () => scenario(revisingAPlanKeepsRecordedDaysAndUpdatesUntouchedOnes));
+test("every workout of a plan can be started", options, () => scenario(everyWorkoutOfAPlanCanBeStarted));
+test("a fixed rotation day shows the same variant in the week and on Today", options, () => scenario(aFixedRotationDayShowsTheSameVariantInTheWeekAndToday));
+test("a revision starting later keeps earlier days on the old plan", options, () => scenario(aRevisionStartingLaterKeepsEarlierDaysOnTheOldPlan));
+test("a day on another plan cannot be swapped or undone", options, () => scenario(aDayOnAnotherPlanCannotBeSwappedOrUndone));
+test("a plan read from the app can be saved again", options, () => scenario(aPlanReadFromTheAppCanBeSavedAgain));
 
 /**
  * The test driver stores a text parameter cast to jsonb as a JSON string
@@ -101,3 +112,70 @@ test("today follows the plan's time zone and is read without writing", options, 
     assert.equal(await getTodayDate(TEST_USER_ID, { sql }), expected("America/Chicago"), "Block 1 keeps Chicago");
   });
 });
+
+const storedForm = async (sql: Sql) => (await sql`select jsonb_typeof(plan_json) as kind from programs where user_id=${OTHER_USER_ID}::uuid and id=${customPlanInput.id}`).map((row) => row.kind);
+
+test("a plan is stored as an object, and re-saving it is not a conflict whichever form or key order it was stored in", options, () => scenario(async (repository, sql) => {
+  await repository.publish(customPlanInput);
+  assert.deepEqual(await storedForm(sql), ["object"], "the test driver stores the same form as the production driver");
+  const saved = (await getProgram(OTHER_USER_ID, { sql })).program;
+
+  // An older row written by postgres.js: a JSON string scalar, here with its keys in another order.
+  const reordered = Object.fromEntries(Object.entries(saved).reverse());
+  await sql`update programs set plan_json = to_jsonb(${JSON.stringify(reordered)}::text) where user_id=${OTHER_USER_ID}::uuid and id=${customPlanInput.id}`;
+  assert.deepEqual(await storedForm(sql), ["string"]);
+  assert.equal((await repository.publish(customPlanInput)).program.id, customPlanInput.id);
+
+  await sql`update programs set plan_json = (plan_json #>> '{}')::jsonb where user_id=${OTHER_USER_ID}::uuid and id=${customPlanInput.id}`;
+  assert.deepEqual(await storedForm(sql), ["object"]);
+  assert.equal((await repository.publish(customPlanInput)).program.id, customPlanInput.id);
+
+  await assert.rejects(repository.publish({ ...customPlanInput, name: "Renamed" }), (error) => (error as { code?: string }).code === "PLAN_CONFLICT");
+}));
+
+test("publishing keeps a future day whose workout was just started on the old plan", options, () => scenario(async (repository) => {
+  await repository.publish(customPlanInput);
+  const legs = (await repository.today("2026-12-18")).mainBlock!;
+  await repository.mutate(legs.id, { action: "start" });
+  await repository.publish(revisedPlan());
+  const friday = await repository.today("2026-12-18");
+  assert.equal(friday.program.version, "v1");
+  assert.equal(friday.mainBlock?.blockKey, "legs");
+  assert.equal(friday.mainBlock?.status, "in_progress");
+  assert.equal((await repository.today("2026-12-25")).program.version, "v2", "an untouched day still follows the revision");
+}));
+
+/**
+ * A start that commits while publishing is deciding what to release must be
+ * seen. The other connection holds the block's row lock across the publish;
+ * publishing locks candidate rows before it reads them, so it waits and then
+ * keeps the day. Without that lock it would delete the started block.
+ */
+test("publishing waits for a concurrent start and keeps that day on the old plan", options, () => scenario(async (repository, sql, connectionString) => {
+  await repository.publish(customPlanInput);
+  // A week swap stores next Monday's blocks without recorded work.
+  await repository.adjust({ action: "swap", weekStart: "2026-12-20", fromDate: "2026-12-21", toDate: "2026-12-23", expectedRevision: 0 });
+  const blockId = "2026-12-21_pull_heavy";
+  assert.equal((await sql`select status from blocks where user_id=${OTHER_USER_ID}::uuid and id=${blockId}`)[0]?.status, "not_started");
+
+  const other = postgres(connectionString, { max: 1, prepare: false, onnotice: () => undefined });
+  try {
+    let publishing: Promise<unknown> | undefined;
+    await other.begin(async (transaction) => {
+      await transaction`update blocks set status='in_progress', started_at=now() where user_id=${OTHER_USER_ID}::uuid and id=${blockId}`;
+      let settled = false;
+      publishing = repository.publish(revisedPlan()).finally(() => { settled = true; });
+      // Give the publish time to reach the locked row before the start commits.
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      assert.equal(settled, false, "publishing waits for the uncommitted start");
+    });
+    await publishing;
+  } finally {
+    await other.end({ timeout: 5 });
+  }
+
+  const monday = await repository.today("2026-12-21");
+  assert.equal(monday.program.version, "v1");
+  assert.equal(monday.mainBlock?.blockKey, "pull_heavy");
+  assert.equal(monday.mainBlock?.status, "in_progress");
+}));

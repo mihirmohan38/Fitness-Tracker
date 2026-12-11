@@ -21,6 +21,30 @@ export class NoActiveProgramError extends Error {
   }
 }
 
+/**
+ * The date has no stored day and comes before the active plan starts, for
+ * example after saving a plan that starts next week. Not a failure: the app
+ * shows a calm empty state for it.
+ */
+export class BeforeProgramStartError extends Error {
+  readonly code = "BEFORE_PROGRAM_START";
+
+  constructor() {
+    super("Date is before the active program starts.");
+    this.name = "BeforeProgramStartError";
+  }
+}
+
+/** A request body declared larger than the route accepts; refused before it is read. */
+export class PayloadTooLargeError extends Error {
+  readonly code = "PAYLOAD_TOO_LARGE";
+
+  constructor(limitBytes: number) {
+    super(`The request body is too large (the limit is ${Math.round(limitBytes / 1_048_576)} MB).`);
+    this.name = "PayloadTooLargeError";
+  }
+}
+
 /** A published plan is immutable: the same id cannot be saved again with different content. */
 export class PlanConflictError extends Error {
   readonly code = "PLAN_CONFLICT";
@@ -90,6 +114,8 @@ export function apiError(error: unknown): NextResponse {
   if (error instanceof PlanValidationError) return NextResponse.json({ error: { code: error.code, message: error.message, issues: error.issues } }, { status: 400 });
   if (error instanceof PlanConflictError) return NextResponse.json({ error: { code: error.code, message: error.message } }, { status: 409 });
   if (error instanceof NoActiveProgramError) return NextResponse.json({ error: { code: error.code, message: error.message } }, { status: 404 });
+  if (error instanceof BeforeProgramStartError) return NextResponse.json({ error: { code: error.code, message: error.message } }, { status: 404 });
+  if (error instanceof PayloadTooLargeError) return NextResponse.json({ error: { code: error.code, message: error.message } }, { status: 413 });
   if (error instanceof ZodError) {
     return NextResponse.json({ error: { code: "INVALID_INPUT", message: "Request input is invalid.", issues: error.issues } }, { status: 400 });
   }

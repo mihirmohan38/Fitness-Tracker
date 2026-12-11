@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { z } from "zod";
-import { apiError, StaleDayError, StaleWeekError } from "../../src/lib/server/api";
+import { apiError, BeforeProgramStartError, StaleDayError, StaleWeekError } from "../../src/lib/server/api";
 
 async function response(error: unknown) {
   const result = apiError(error);
@@ -45,6 +45,10 @@ test("apiError keeps validation and domain failures in the 4xx range", async () 
   assert.deepEqual(await response(new StaleDayError()), {
     status: 409,
     body: { error: { code: "STALE_DAY", message: "This day changed. Review it again before editing." } },
+  });
+  assert.deepEqual(await response(new BeforeProgramStartError()), {
+    status: 404,
+    body: { error: { code: "BEFORE_PROGRAM_START", message: "Date is before the active program starts." } },
   });
 });
 

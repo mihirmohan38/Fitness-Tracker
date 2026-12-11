@@ -19,7 +19,14 @@ export function unavailableCopy(day: WeekScheduleDay, sourceDate?: string): stri
   if (day.unavailableReason === "day_edited") return "This day has a one-day workout edit";
   if (day.unavailableReason === "bundle_started") return "Training already started or recorded";
   if (day.unavailableReason === "fixed_day") return day.dayName === "Tuesday" ? "Fixed: linked next-morning knee check" : "Fixed class day";
+  if (day.unavailableReason === "other_plan") return "Follows a different plan";
   return null;
+}
+
+export function undoUnavailableCopy(reason: NonNullable<WeekScheduleResponse["undo"]>["unavailableReason"]): string {
+  if (reason === "day_edited") return "Undo unavailable: restore the one-day workout edit first.";
+  if (reason === "other_plan") return "Undo unavailable: one of these days follows a different plan.";
+  return "Undo unavailable: training started or a date has passed.";
 }
 
 export function swapReceipt(schedule: WeekScheduleResponse): string | null {

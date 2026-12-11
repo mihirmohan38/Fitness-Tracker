@@ -412,7 +412,8 @@ export interface WeekScheduleDay {
     reason: "daily" | "fixed_event" | "linked_check_in";
   }>;
   canSwap: boolean;
-  unavailableReason: null | "past_or_today" | "fixed_day" | "day_edited" | "bundle_started";
+  /** `other_plan`: the date is stored under, or follows, a plan other than the one shown. */
+  unavailableReason: null | "past_or_today" | "fixed_day" | "day_edited" | "bundle_started" | "other_plan";
 }
 
 export interface WeekScheduleResponse {
@@ -425,7 +426,7 @@ export interface WeekScheduleResponse {
   undo: null | {
     dates: [string, string];
     canUndo: boolean;
-    unavailableReason: null | "past_or_today" | "day_edited" | "bundle_started";
+    unavailableReason: null | "past_or_today" | "day_edited" | "bundle_started" | "other_plan";
   };
 }
 

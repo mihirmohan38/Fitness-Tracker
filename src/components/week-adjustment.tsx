@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { WeekAdjustmentInput, WeekAdjustmentResponse, WeekScheduleDay, WeekScheduleResponse } from "@/lib/contracts";
 import { request, RequestError } from "@/lib/client/api";
 import { dateLabel } from "@/lib/client/format";
-import { adjustmentDayName, adjustmentError, bundleNames, secondaryWork, swapReceipt, unavailableCopy } from "@/lib/client/week-adjustment";
+import { adjustmentDayName, adjustmentError, bundleNames, secondaryWork, swapReceipt, unavailableCopy, undoUnavailableCopy } from "@/lib/client/week-adjustment";
 import { Modal } from "@/components/ui";
 
 type Props = {
@@ -75,7 +75,7 @@ export function WeekAdjustment({ schedule, disabled, onBusyChange, onSaved, relo
       <button ref={trigger} className="text-button adjust-week-trigger" disabled={disabled || pending} onClick={() => { setSourceDate(null); setTargetDate(null); setMessage(""); setOpen(true); }}>Adjust week</button>
       {receipt && <div className="week-swap-receipt"><p>{receipt}</p><button className="text-button" disabled={disabled || pending || !!error || !schedule.undo?.canUndo} aria-describedby={!schedule.undo?.canUndo ? "undo-unavailable" : undefined} onClick={() => save({ action: "undo", weekStart: schedule.weekStart, expectedRevision: schedule.revision })}>{pending && !open ? "Saving…" : "Undo"}</button></div>}
     </div>
-    {receipt && !schedule.undo?.canUndo && <p id="undo-unavailable" className="week-adjustment-note">{schedule.undo?.unavailableReason === "day_edited" ? "Undo unavailable: restore the one-day workout edit first." : "Undo unavailable: training started or a date has passed."}</p>}
+    {receipt && !schedule.undo?.canUndo && <p id="undo-unavailable" className="week-adjustment-note">{undoUnavailableCopy(schedule.undo?.unavailableReason ?? null)}</p>}
     <p className={pending || receipt || !message ? "sr-only" : "week-adjustment-note"} role="status">{pending ? "Saving…" : message}</p>
     {!open && errorNotice}
     {open && <AdjustmentSheet schedule={schedule} source={source} destination={destination} pending={pending} blocked={!!error} errorNotice={errorNotice} onClose={close} onBack={() => { if (targetDate) setTargetDate(null); else setSourceDate(null); }} onChoose={(day) => { if (sourceDate) setTargetDate(day.date); else setSourceDate(day.date); }} onConfirm={() => { if (source && destination) save({ action: "swap", weekStart: schedule.weekStart, fromDate: source.date, toDate: destination.date, expectedRevision: schedule.revision }); }} />}

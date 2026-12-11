@@ -6,7 +6,12 @@ import { seed } from "@/db/seed";
 import { adjustWeek, getHistory, getToday, getWeekSchedule, mutateBlock, publishProgram } from "@/lib/server/training-data";
 
 import {
+  aDayOnAnotherPlanCannotBeSwappedOrUndone,
+  aFixedRotationDayShowsTheSameVariantInTheWeekAndToday,
+  aPlanReadFromTheAppCanBeSavedAgain,
+  aRevisionStartingLaterKeepsEarlierDaysOnTheOldPlan,
   customPlanRunsOnItsOwnDays,
+  everyWorkoutOfAPlanCanBeStarted,
   revisingAPlanKeepsRecordedDaysAndUpdatesUntouchedOnes,
   swapsFollowThePlansMovementRules,
   threeWayRotationAdvancesOnCompletion,
@@ -41,4 +46,9 @@ describe("a custom plan on SQLite", () => {
   test("a three-way rotation advances on completion and wraps", () => threeWayRotationAdvancesOnCompletion(repository));
   test("week swaps follow the plan's movement rules", () => swapsFollowThePlansMovementRules(repository));
   test("revising a plan keeps recorded days and updates untouched ones", () => revisingAPlanKeepsRecordedDaysAndUpdatesUntouchedOnes(repository));
+  test("every workout of a plan can be started", () => everyWorkoutOfAPlanCanBeStarted(repository));
+  test("a fixed rotation day shows the same variant in the week and on Today", () => aFixedRotationDayShowsTheSameVariantInTheWeekAndToday(repository));
+  test("a revision starting later keeps earlier days on the old plan", () => aRevisionStartingLaterKeepsEarlierDaysOnTheOldPlan(repository));
+  test("a day on another plan cannot be swapped or undone", () => aDayOnAnotherPlanCannotBeSwappedOrUndone(repository));
+  test("a plan read from the app can be saved again", () => aPlanReadFromTheAppCanBeSavedAgain(repository));
 });

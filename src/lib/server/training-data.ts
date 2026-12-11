@@ -35,7 +35,7 @@ import type {
   WeekScheduleDay,
   WeekScheduleResponse,
 } from "@/lib/contracts";
-import { NoActiveProgramError, PlanConflictError, StaleDayError, StaleWeekError } from "@/lib/server/api";
+import { BeforeProgramStartError, NoActiveProgramError, PlanConflictError, StaleDayError, StaleWeekError } from "@/lib/server/api";
 import { validatePlan } from "@/lib/server/plan-validation";
 import {
   addCalendarDays,
@@ -58,6 +58,7 @@ import {
   pinnedLowerVariant,
   resolvedBlocksForDate,
   preserveLowerIdentity,
+  releaseCutoff,
   weekStartForDate,
   type BundleOrigin,
   type WeekMapping,
@@ -65,6 +66,8 @@ import {
 } from "@/lib/week-schedule";
 
 const terminalStatuses = new Set<BlockStatus>(["complete", "partial", "skipped", "replaced"]);
+const OTHER_PLAN_SWAP = "That day follows a different plan and cannot be swapped.";
+const OTHER_PLAN_UNDO = "Undo is no longer available because a date follows a different plan.";
 function readyDb(db?: TrainingDatabase): TrainingDatabase {
   return db ?? getDatabase();
 }
@@ -189,7 +192,7 @@ function ensureDayInside(db: TrainingDatabase, date: string): { id: string; plan
   assertDate(date);
   const plan = planForDate(db, date);
   const offset = daysBetween(plan.startsOn, date);
-  if (offset < 0) throw new Error("Date is before the active program starts.");
+  if (offset < 0) throw new BeforeProgramStartError();
   const weekStart = weekStartForDate(plan, date);
   db.insert(weekAdjustments).values({ programId: plan.id, weekStart, mappingJson: "{}", revision: 0, updatedAt: new Date().toISOString() }).onConflictDoNothing().run();
   const result = reconcileDay(db, plan, date, readMapping(db, plan, weekStart).mapping);
@@ -409,7 +412,7 @@ export function getToday(date: string, suppliedDb?: TrainingDatabase): TodayResp
   assertDate(date);
   const plan = planForDate(db, date);
   const offset = daysBetween(plan.startsOn, date);
-  if (offset < 0) throw new Error("Date is before the active program starts.");
+  if (offset < 0) throw new BeforeProgramStartError();
   const hydrated = projectedBlocksForDate(db, plan, date);
   const dayState = storedDayPrescription(db, date);
   const completedBlocks = hydrated.filter((block) => terminalStatuses.has(block.status));
@@ -553,6 +556,7 @@ function weekSchedule(
   const editedDates = new Set(db.select({ date: days.date }).from(days)
     .where(and(gte(days.date, weekStart), lte(days.date, addDays(weekStart, 6)), sql`${days.workoutPrescriptionJson} is not null`))
     .all().map((row) => row.date));
+  const foreign = datesOnAnotherPlan(db, plan, weekStart);
   const daysForWeek: WeekScheduleDay[] = Array.from({ length: 7 }, (_, offset) => addDays(weekStart, offset)).map((date) => {
     const isMovable = movable.has(date);
     const origin = isMovable ? originForDate(weekStart, date, state.mapping, plan) : null;
@@ -563,17 +567,19 @@ function weekSchedule(
       : origin;
     const bundle = concreteOrigin ? bundleBlocks(concreteOrigin, plan) : [];
     const main = bundle.find((block) => block.category === "main") ?? bundle[0];
-    const anchored = dateBoundBlocks(date, plan);
+    const anchored = dateBoundBlocks(date, plan, isMovable ? undefined : fixedDayVariant(db, plan, date));
     const pristine = isMovable ? bundleIsPristine(db, date, state.mapping, plan) : false;
     const unavailableReason: WeekScheduleDay["unavailableReason"] = date <= today
       ? "past_or_today"
       : !isMovable
         ? "fixed_day"
-        : editedDates.has(date)
-          ? "day_edited"
-          : !pristine
-            ? "bundle_started"
-            : null;
+        : foreign.has(date)
+          ? "other_plan"
+          : editedDates.has(date)
+            ? "day_edited"
+            : !pristine
+              ? "bundle_started"
+              : null;
     const fixedMain = anchored.find((item) => item.block.category === "main")?.block;
     return {
       date,
@@ -597,11 +603,12 @@ function weekSchedule(
     const dates = mappingChangedDates(weekStart, state.mapping, state.previous, plan);
     const past = dates.some((date) => date <= today);
     const edited = dates.some((date) => editedDates.has(date));
+    const otherPlan = dates.some((date) => foreign.has(date));
     const recorded = dates.some((date) => !bundleIsPristine(db, date, state.mapping, plan));
     undo = {
       dates,
-      canUndo: !past && !edited && !recorded,
-      unavailableReason: past ? "past_or_today" : edited ? "day_edited" : recorded ? "bundle_started" : null,
+      canUndo: !past && !edited && !otherPlan && !recorded,
+      unavailableReason: past ? "past_or_today" : edited ? "day_edited" : otherPlan ? "other_plan" : recorded ? "bundle_started" : null,
     };
   }
   return {
@@ -613,6 +620,27 @@ function weekSchedule(
     days: daysForWeek,
     undo,
   };
+}
+
+/**
+ * Dates in the week that follow a plan other than `plan`: a stored day keeps
+ * the plan it was stored under, and a date with no stored day follows the
+ * active plan. Such a date cannot be changed by a swap under `plan`.
+ */
+function datesOnAnotherPlan(db: TrainingDatabase, plan: BlockOnePlan, weekStart: string): Set<string> {
+  const activeId = db.select({ id: programs.id }).from(programs).where(eq(programs.active, true)).get()?.id;
+  const stored = new Map(db.select({ date: days.date, programId: days.programId }).from(days)
+    .where(and(gte(days.date, weekStart), lte(days.date, addDays(weekStart, 6)))).all().map((row) => [row.date, row.programId]));
+  return new Set(Array.from({ length: 7 }, (_, offset) => addDays(weekStart, offset)).filter((date) => (stored.get(date) ?? activeId) !== plan.id));
+}
+
+/** The rotation variant a fixed day shows, in the order Today resolves it: stored workout, pin, then rotation position. */
+function fixedDayVariant(db: TrainingDatabase, plan: BlockOnePlan, date: string): string | null {
+  const rotation = rotationForDay(plan, calendarDayName(date));
+  if (!rotation) return null;
+  const stored = db.select({ key: blocks.blockKey }).from(blocks).innerJoin(days, eq(days.id, blocks.dayId))
+    .where(and(eq(days.date, date), inArray(blocks.blockKey, rotation.keys))).orderBy(asc(blocks.id)).limit(1).get();
+  return stored?.key ?? pinnedLowerVariant(plan, date) ?? rotationVariantForDate(db, plan, date);
 }
 
 function persistedRotationVariantForDate(db: TrainingDatabase, date: string, keys: string[]): string | null {
@@ -631,7 +659,9 @@ function defaultToday(suppliedDb?: TrainingDatabase): string {
 
 /** Read-only: today's date for the active plan. */
 export function getTodayDate(suppliedDb?: TrainingDatabase): string {
-  return defaultToday(suppliedDb);
+  const row = readyDb(suppliedDb).select({ planJson: programs.planJson }).from(programs).where(eq(programs.active, true)).get();
+  // The real clock, not the TRAINING_LOG_TEST_TODAY pin: this is the date a person's device shows, used to pick the page to open.
+  return planToday(row ? parseJson<BlockOnePlan>(row.planJson, blockOnePlan) : null, new Date());
 }
 
 export function getWeekSchedule(weekStart: string, suppliedDb?: TrainingDatabase, today = defaultToday(suppliedDb)): WeekScheduleResponse {
@@ -675,6 +705,8 @@ export function adjustWeek(
       if (input.fromDate <= today || input.toDate <= today) throw new Error("Only future training can be swapped.");
       const allowed = new Set(movableDates(input.weekStart, plan));
       if (!allowed.has(input.fromDate) || !allowed.has(input.toDate)) throw new Error("That day is fixed and cannot be swapped.");
+      const foreign = datesOnAnotherPlan(db, plan, input.weekStart);
+      if (foreign.has(input.fromDate) || foreign.has(input.toDate)) throw new Error(OTHER_PLAN_SWAP);
       const edited = db.select({ date: days.date }).from(days).where(and(inArray(days.date, [input.fromDate, input.toDate]), sql`${days.workoutPrescriptionJson} is not null`)).all();
       if (edited.length) throw new Error("One of these days has a one-day workout edit. Restore it before adjusting the week.");
       if (!bundleIsPristine(db, input.fromDate, state.mapping, plan) || !bundleIsPristine(db, input.toDate, state.mapping, plan)) {
@@ -695,6 +727,8 @@ export function adjustWeek(
       if (!state.previous) throw new Error("There is no swap available to undo.");
       changedDates = mappingChangedDates(input.weekStart, state.mapping, state.previous, plan);
       if (changedDates.some((date) => date <= today)) throw new Error("Undo is no longer available because a date has passed.");
+      const foreign = datesOnAnotherPlan(db, plan, input.weekStart);
+      if (changedDates.some((date) => foreign.has(date))) throw new Error(OTHER_PLAN_UNDO);
       const edited = db.select({ date: days.date }).from(days).where(and(inArray(days.date, changedDates), sql`${days.workoutPrescriptionJson} is not null`)).all();
       if (edited.length) throw new Error("Undo is no longer available because a date has a one-day workout edit.");
       if (changedDates.some((date) => !bundleIsPristine(db, date, state.mapping, plan))) {
@@ -736,7 +770,7 @@ export function mutateDayWorkouts(
   db.$client.transaction(() => {
     const plan = planForDate(db, date);
     const offset = daysBetween(plan.startsOn, date);
-    if (offset < 0) throw new Error("Date is before the active program starts.");
+    if (offset < 0) throw new BeforeProgramStartError();
     const dayId = `day_${date}`;
     db.insert(days).values({ id: dayId, date, programId: plan.id }).onConflictDoNothing().run();
     const row = db.select().from(days).where(eq(days.id, dayId)).get();
@@ -1051,16 +1085,18 @@ export function getWeeklyReport(from: string, to: string, suppliedDb?: TrainingD
 }
 
 /**
- * Saves a plan and makes it the active one. Days from today on that hold no
- * recorded work, note or one-day edit are released so they follow the new
- * plan; every other stored day keeps the plan it was trained under.
+ * Saves a plan and makes it the active one. Days from the release cut-off on
+ * (the later of the plan's start and today) that hold no recorded work, note
+ * or one-day edit are released so they follow the new plan; every other
+ * stored day keeps the plan it was trained under.
  */
 export function publishProgram(input: unknown, suppliedDb?: TrainingDatabase, suppliedToday?: string): ReturnType<typeof getProgram> {
   const plan = validatePlan(input);
-  const today = suppliedToday ?? planToday(plan);
   const planJson = JSON.stringify(plan);
   const db = readyDb(suppliedDb);
   db.$client.transaction(() => {
+    const previous = db.select({ planJson: programs.planJson }).from(programs).where(eq(programs.active, true)).get();
+    const cutoff = suppliedToday ? [plan.startsOn, suppliedToday].sort().at(-1)! : releaseCutoff(plan, previous ? parseJson<BlockOnePlan>(previous.planJson, blockOnePlan) : null);
     const existing = db.select().from(programs).where(eq(programs.id, plan.id)).get();
     if (existing && !isDeepStrictEqual(JSON.parse(existing.planJson), JSON.parse(planJson))) throw new PlanConflictError(plan.id);
     if (!existing) db.insert(programs).values({ id: plan.id, name: plan.name, version: plan.version, startsOn: plan.startsOn, planJson, active: false }).run();
@@ -1078,7 +1114,7 @@ export function publishProgram(input: unknown, suppliedDb?: TrainingDatabase, su
             or exists (select 1 from activities a where a.block_id = b.id)
           )
         )
-    `).all(today, plan.id) as Array<{ id: string }>;
+    `).all(cutoff, plan.id) as Array<{ id: string }>;
     for (const day of releasable) {
       db.delete(blocks).where(eq(blocks.dayId, day.id)).run();
       db.delete(days).where(eq(days.id, day.id)).run();

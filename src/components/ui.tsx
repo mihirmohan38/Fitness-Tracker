@@ -18,9 +18,16 @@ export function PageShell({ children, title, subtitle, focus, wide = false, acti
 export function Loading({ label = "Loading your training…" }: { label?: string }) { return <div className="loading" role="status"><span className="loading-dot" aria-hidden="true" />{label}</div>; }
 export function ErrorNotice({ message, retry }: { message: string; retry?: () => void }) { return <div className="notice error" role="alert"><p>{message}</p>{retry && <button className="text-button" onClick={retry}>Try again</button>}</div>; }
 /** A failed page load. A profile with no plan yet is an expected state, not an error, and gets its own message. */
+/** Expected states the API reports as errors, shown calmly instead of as failures. */
+const EMPTY_STATES: Record<string, { label: string; body: string }> = {
+  NO_PROGRAM: { label: "No plan yet", body: "A training plan has not been saved for your profile. Once one is saved, your workouts appear here." },
+  BEFORE_PROGRAM_START: { label: "Plan not started", body: "Your plan starts on a later date. Its workouts appear here from its first day." },
+};
+
 export function ResourceError({ message, code, retry }: { message: string; code?: string; retry?: () => void }) {
-  if (code !== "NO_PROGRAM") return <ErrorNotice message={message} retry={retry} />;
-  return <div className="empty-plan" role="status"><p className="empty-plan-label">No plan yet</p><p>A training plan has not been saved for your profile. Once one is saved, your workouts appear here.</p></div>;
+  const empty = code ? EMPTY_STATES[code] : undefined;
+  if (!empty) return <ErrorNotice message={message} retry={retry} />;
+  return <div className="empty-plan" role="status"><p className="empty-plan-label">{empty.label}</p><p>{empty.body}</p></div>;
 }
 export function Status({ status }: { status: BlockStatus }) { return <span className={`status ${status.replaceAll("_", "-")}`}>{status === "complete" && <span aria-hidden="true">✓</span>}{statusLabel(status)}</span>; }
 export function Modal({ title, children, onClose, className, busy = false, initialFocus, containScroll = false }: { title: string; children: ReactNode; onClose: () => void; className?: string; busy?: boolean; initialFocus?: RefObject<HTMLElement | null>; containScroll?: boolean }) {

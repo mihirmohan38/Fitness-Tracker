@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { WeekScheduleDay, WeekScheduleResponse } from "../../src/lib/contracts";
-import { adjustmentDayName, adjustmentError, bundleNames, movedFrom, secondaryWork, swapReceipt, unavailableCopy } from "../../src/lib/client/week-adjustment";
+import { adjustmentDayName, adjustmentError, bundleNames, movedFrom, secondaryWork, swapReceipt, unavailableCopy, undoUnavailableCopy } from "../../src/lib/client/week-adjustment";
 
 const recovery: WeekScheduleDay = {
   date: "2026-09-09", dayName: "Wednesday", focus: "Recovery", canSwap: true, unavailableReason: null,
@@ -31,6 +31,14 @@ test("disabled reasons distinguish selected, time, fixed policy, and recorded wo
   assert.equal(unavailableCopy({ ...recovery, canSwap: false, unavailableReason: "day_edited" }), "This day has a one-day workout edit");
   assert.equal(unavailableCopy({ ...recovery, dayName: "Tuesday", canSwap: false, unavailableReason: "fixed_day" }), "Fixed: linked next-morning knee check");
   assert.equal(unavailableCopy({ ...recovery, dayName: "Saturday", canSwap: false, unavailableReason: "fixed_day" }), "Fixed class day");
+  assert.equal(unavailableCopy({ ...recovery, canSwap: false, unavailableReason: "other_plan" }), "Follows a different plan");
+});
+
+test("a locked Undo says why", () => {
+  assert.equal(undoUnavailableCopy("day_edited"), "Undo unavailable: restore the one-day workout edit first.");
+  assert.equal(undoUnavailableCopy("other_plan"), "Undo unavailable: one of these days follows a different plan.");
+  assert.equal(undoUnavailableCopy("bundle_started"), "Undo unavailable: training started or a date has passed.");
+  assert.equal(undoUnavailableCopy("past_or_today"), "Undo unavailable: training started or a date has passed.");
 });
 
 test("receipt uses only the latest backend Undo pair and remains when Undo is locked", () => {

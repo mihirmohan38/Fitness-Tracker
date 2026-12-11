@@ -11,10 +11,20 @@ import { noBaseline } from "@/data/baselines";
 import type { PrescriptionActivity } from "@/lib/contracts";
 import { assertIsoDate, calendarDayName } from "@/lib/week-schedule";
 
+import { createSessionPrescription, parseSessionPrescription } from "./session-prescription";
+import { editableTargetSchema, exerciseGuidanceSchema } from "./validation";
+
 export const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"] as const;
 export type Weekday = (typeof WEEKDAYS)[number];
 
 export const MAX_PLAN_BYTES = 200_000;
+/** `details` itself is level 1; each object or array inside it adds one. */
+export const MAX_DETAILS_DEPTH = 6;
+/** Deeper than any valid plan (a rotation variant's details sit at level 8), so the schema never recurses far. */
+const MAX_PLAN_DEPTH = 16;
+/** The flexibility timer runs two rounds over exactly this many holds. */
+export const FLEXIBILITY_HOLDS = 8;
+export const MAX_ROUNDS = 30;
 
 export class PlanValidationError extends Error {
   readonly code = "INVALID_PLAN";
@@ -33,16 +43,45 @@ const range = z.object({ min: z.number().finite().nonnegative(), max: z.number()
 const jsonValue: z.ZodType<unknown> = z.lazy(() => z.union([z.string().max(2000), z.number().finite(), z.boolean(), z.null(), z.array(jsonValue).max(64), z.record(z.string().max(60), jsonValue)]));
 const isoDate = z.string().refine((value) => { try { assertIsoDate(value); return true; } catch { return false; } }, "must be a YYYY-MM-DD date");
 
+/** Containers from `value` down, counting `value` itself. Only called on input already capped at MAX_PLAN_DEPTH. */
+function containerDepth(value: unknown): number {
+  if (value === null || typeof value !== "object") return 0;
+  return 1 + Math.max(0, ...Object.values(value).map(containerDepth));
+}
+
+/** Iterative, so a hostile body cannot overflow the stack before it is refused. */
+function nestedDeeperThan(input: unknown, limit: number): boolean {
+  const pending: Array<[unknown, number]> = [[input, 1]];
+  while (pending.length) {
+    const [value, depth] = pending.pop()!;
+    if (value === null || typeof value !== "object") continue;
+    if (depth > limit) return true;
+    for (const child of Object.values(value)) pending.push([child, depth + 1]);
+  }
+  return false;
+}
+
+const details = z.record(z.string().max(60), jsonValue).superRefine((value, context) => {
+  if (containerDepth(value) > MAX_DETAILS_DEPTH) context.addIssue({ code: "custom", message: `nested more than ${MAX_DETAILS_DEPTH} levels deep` });
+  if ("rounds" in value && !(Number.isInteger(value.rounds) && Number(value.rounds) >= 1 && Number(value.rounds) <= MAX_ROUNDS)) {
+    context.addIssue({ code: "custom", path: ["rounds"], message: `must be a whole number from 1 to ${MAX_ROUNDS}` });
+  }
+});
+
+// Targets and guidance use the workout screen's own schemas, so a plan that saves can always be started.
+const editable = editableTargetSchema.shape;
+const guidance = exerciseGuidanceSchema.extend({ video: exerciseGuidanceSchema.shape.video.unwrap().strict().optional() }).strict();
+
 const activity = z.object({
   key,
   name: text(120),
   type: z.enum(["warmup", "exercise", "intervals", "run", "sport", "skill", "class", "check_in", "flexibility", "recovery", "walk"]),
   optional: z.boolean().default(false),
-  sets: range.optional(),
-  reps: range.extend({ perSide: z.boolean().optional() }).optional(),
+  sets: editable.sets.unwrap().strict().optional(),
+  reps: editable.reps.unwrap().strict().optional(),
   durationSeconds: z.union([z.number().finite().positive(), range]).optional(),
-  rir: range.optional(),
-  restSeconds: z.number().int().min(0).max(3600).optional(),
+  rir: editable.rir.unwrap().strict().optional(),
+  restSeconds: editable.restSeconds,
   loadReference: z.object({
     mode: z.enum(["bodyweight", "added_weight", "external_weight", "machine_assistance", "named_band_assistance", "no_load"]),
     value: z.number().finite().nonnegative().optional(),
@@ -50,12 +89,13 @@ const activity = z.object({
     unit: z.enum(["lb", "kg"]).optional(),
     label: z.string().max(120).optional(),
   }).strict().optional(),
-  details: z.record(z.string().max(60), jsonValue).optional(),
-  guidance: z.object({
-    cues: z.array(text(300)).max(12),
-    video: z.object({ title: text(200), source: text(80), url: z.url().max(500).refine((value) => value.startsWith("https://"), "must be an https link"), startSeconds: z.number().int().nonnegative().optional() }).strict().optional(),
-  }).strict().optional(),
-}).strict();
+  details: details.optional(),
+  guidance: guidance.optional(),
+  // GET /api/program returns a baseline on each exercise; it is accepted and regenerated so a plan read back can be saved.
+  baseline: z.unknown().optional(),
+}).strict().transform(({ baseline: _ignored, ...rest }) => rest); // eslint-disable-line @typescript-eslint/no-unused-vars
+
+const flexibilityHolds = z.array(z.object({ key, name: text(120), side: z.enum(["left", "right"]).nullable() }).strict()).length(FLEXIBILITY_HOLDS);
 
 const block = z.object({
   key,
@@ -94,15 +134,50 @@ function activityProblems(path: string, candidate: PlanBlock): string[] {
   }
   if (candidate.kind === "flexibility") {
     const routine = candidate.activities[0];
-    const holds = routine?.details?.holds;
-    const valid = candidate.activities.length === 1 && routine.type === "flexibility" && Array.isArray(holds) && holds.length > 0
-      && holds.every((hold) => hold && typeof hold === "object" && !Array.isArray(hold) && typeof (hold as { name?: unknown }).name === "string");
-    if (!valid) problems.push(`${path}: a flexibility workout needs exactly one flexibility activity whose details.holds lists the holds.`);
+    const valid = candidate.activities.length === 1 && routine.type === "flexibility" && flexibilityHolds.safeParse(routine.details?.holds).success;
+    if (!valid) problems.push(`${path}: a flexibility workout needs exactly one flexibility activity whose details.holds lists exactly ${FLEXIBILITY_HOLDS} holds, each { key, name, side } with side null, "left" or "right".`);
   }
   return problems;
 }
 
-function crossChecks(plan: z.infer<typeof planSchema>): string[] {
+type ParsedPlan = z.infer<typeof planSchema>;
+
+/** Keys that move in a week swap on `day`: the listed ones, plus the whole rotation when one variant is listed. */
+function movableOn(plan: ParsedPlan, day: Weekday, rotationByDay: Map<Weekday, string[]>): Set<string> {
+  const listed = plan.movement[day] ?? [];
+  const rotation = rotationByDay.get(day) ?? [];
+  return new Set(listed.some((item) => rotation.includes(item)) ? [...listed, ...rotation] : listed);
+}
+
+/** A workout that moves on one day but is fixed on another swappable day would be shown twice when a swap brings it there. */
+function movementConsistencyProblems(plan: ParsedPlan, rotationByDay: Map<Weekday, string[]>): string[] {
+  const problems: string[] = [];
+  const presentOn = (day: Weekday) => new Set([...(plan.schedule[day] ?? []).map((item) => item.key), ...(rotationByDay.get(day) ?? [])]);
+  for (const day of WEEKDAYS) {
+    for (const item of movableOn(plan, day, rotationByDay)) {
+      for (const other of WEEKDAYS) {
+        const movableThere = movableOn(plan, other, rotationByDay);
+        // Only a swappable day can receive a moved workout, so a fixed copy on a day that never swaps is harmless.
+        if (other === day || movableThere.size === 0 || !presentOn(other).has(item) || movableThere.has(item)) continue;
+        problems.push(`movement.${day}: "${item}" moves in a week swap on ${day} but is fixed on ${other}; list it in movement.${other} too, or use a different key on one of the days.`);
+      }
+    }
+  }
+  return problems;
+}
+
+function rotationProblems(plan: ParsedPlan): string[] {
+  const problems: string[] = [];
+  const owners = new Map<string, number>();
+  for (const rotation of plan.rotations) {
+    for (const item of new Set(rotation.variants.map((variant) => variant.key))) owners.set(item, (owners.get(item) ?? 0) + 1);
+    if (new Set(rotation.variants.map((variant) => variant.kind)).size > 1) problems.push(`rotations.${rotation.day}: every variant must have the same kind.`);
+  }
+  for (const [item, count] of owners) if (count > 1) problems.push(`rotations: "${item}" is a variant of more than one rotation; a completion would advance each of them.`);
+  return problems;
+}
+
+function crossChecks(plan: ParsedPlan): string[] {
   const problems: string[] = [];
   if (calendarDayName(plan.startsOn) !== "Sunday") problems.push("startsOn must be a Sunday; program weeks run Sunday to Saturday.");
 
@@ -150,8 +225,11 @@ function crossChecks(plan: z.infer<typeof planSchema>): string[] {
     }
   }
 
+  problems.push(...movementConsistencyProblems(plan, rotationByDay), ...rotationProblems(plan));
+
   for (const [date, variant] of Object.entries(plan.pinnedVariants)) {
     const day = calendarDayName(date).toLowerCase() as Weekday;
+    if (date < plan.startsOn) problems.push(`pinnedVariants.${date}: the date is before startsOn (${plan.startsOn}).`);
     if (!rotationByDay.get(day)?.includes(variant)) problems.push(`pinnedVariants.${date}: "${variant}" is not a variant of a ${day} rotation.`);
   }
   for (const week of plan.calibrationWeeks) if (week > plan.totalWeeks) problems.push(`calibrationWeeks: week ${week} is beyond totalWeeks.`);
@@ -161,9 +239,33 @@ function crossChecks(plan: z.infer<typeof planSchema>): string[] {
   return problems;
 }
 
-/** Exercises carry a baseline slot so logged performance can be shown against them. */
+/** Exercises carry a fresh baseline slot so logged performance can be shown against them. */
 function withBaselines<T extends { activities: unknown[] }>(candidate: T): T {
-  return { ...candidate, activities: (candidate.activities as PrescriptionActivity[]).map((item) => item.type === "exercise" && !item.baseline ? { ...item, baseline: noBaseline() } : item) };
+  return { ...candidate, activities: (candidate.activities as PrescriptionActivity[]).map((item) => item.type === "exercise" ? { ...item, baseline: noBaseline() } : item) };
+}
+
+/**
+ * Final check: every workout, including each rotation variant, is started the
+ * way the workout screen starts it and read back as it would be stored.
+ * Returns one problem per workout that would fail.
+ */
+export function unstartableWorkouts(plan: BlockOnePlan): string[] {
+  const workouts = [
+    ...WEEKDAYS.flatMap((day) => (plan.schedule[day] ?? []).map((block) => [`schedule.${day}.${block.key}`, block] as const)),
+    ...(plan.rotations ?? []).flatMap((rotation) => rotation.variants.map((block) => [`rotations.${rotation.day}.${block.key}`, block] as const)),
+  ];
+  const checked = new Set<string>();
+  const problems: string[] = [];
+  for (const [path, block] of workouts) {
+    if (checked.has(block.key)) continue;
+    checked.add(block.key);
+    try {
+      parseSessionPrescription(JSON.parse(JSON.stringify(createSessionPrescription(plan, block))));
+    } catch (error) {
+      problems.push(`${path}: workout "${block.name}" cannot be started: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  return problems;
 }
 
 /**
@@ -172,23 +274,27 @@ function withBaselines<T extends { activities: unknown[] }>(candidate: T): T {
  * Block 1's legacy defaults apply to it.
  */
 export function validatePlan(input: unknown): BlockOnePlan {
+  if (nestedDeeperThan(input, MAX_PLAN_DEPTH)) throw new PlanValidationError([`The plan is nested too deeply (more than ${MAX_PLAN_DEPTH} levels).`]);
   let size: number;
   try { size = Buffer.byteLength(JSON.stringify(input) ?? ""); } catch { throw new PlanValidationError(["The plan is not valid JSON."]); }
   if (size > MAX_PLAN_BYTES) throw new PlanValidationError([`The plan is too large (${size} bytes; the limit is ${MAX_PLAN_BYTES}).`]);
 
   const parsed = planSchema.safeParse(input);
   if (!parsed.success) {
-    throw new PlanValidationError(parsed.error.issues.slice(0, 20).map((issue) => `${issue.path.join(".") || "plan"}: ${issue.message}.`));
+    throw new PlanValidationError(parsed.error.issues.slice(0, 20).map((issue) => `${issue.path.join(".") || "plan"}: ${issue.message.replace(/\.$/, "")}.`));
   }
   const problems = crossChecks(parsed.data);
   if (problems.length) throw new PlanValidationError(problems);
 
   const plan = parsed.data;
-  return {
+  const normalized = {
     ...plan,
     timezone: plan.timezone ?? "America/Chicago",
     schedule: Object.fromEntries(WEEKDAYS.map((day) => [day, (plan.schedule[day] ?? []).map(withBaselines)])),
     movement: Object.fromEntries(WEEKDAYS.flatMap((day) => plan.movement[day]?.length ? [[day, plan.movement[day]!]] : [])),
     rotations: plan.rotations.map((rotation) => ({ day: rotation.day, variants: rotation.variants.map(withBaselines) })),
   } as BlockOnePlan;
+  const unstartable = unstartableWorkouts(normalized);
+  if (unstartable.length) throw new PlanValidationError(unstartable);
+  return normalized;
 }

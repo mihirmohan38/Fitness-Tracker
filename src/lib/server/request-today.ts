@@ -1,4 +1,7 @@
 /** Today's date for the signed-in profile, for server-rendered pages. */
+import { unstable_rethrow } from "next/navigation";
+import { connection } from "next/server";
+
 import { requireUser } from "./current-user";
 import { getTodayDate } from "./runtime-training-data";
 import { planToday } from "@/lib/week-schedule";
@@ -9,9 +12,14 @@ import { planToday } from "@/lib/week-schedule";
  * page's own data request then reports the real problem (signed out, no plan).
  */
 export async function requestToday(): Promise<string> {
+  // Today depends on when the request arrives, so the page must never be
+  // prerendered at build time, whatever the runtime mode.
+  await connection();
   try {
     return await getTodayDate((await requireUser()).id);
-  } catch {
+  } catch (error) {
+    // Next signals redirects, not-found and dynamic rendering by throwing; those must propagate.
+    unstable_rethrow(error);
     return planToday(null);
   }
 }
