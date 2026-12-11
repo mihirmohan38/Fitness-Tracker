@@ -6,6 +6,7 @@ import type { HistoryDay, HistoryResponse, PrescriptionActivity, SessionActivity
 import { downloadJson, useResource } from "@/lib/client/api";
 import { chicagoDate, clock, dateLabel, loadLabel, target, weekRange } from "@/lib/client/format";
 import { ErrorNotice, Loading, PageShell, ResourceError, Status } from "@/components/ui";
+import { DailyNumbersTable } from "@/components/daily-numbers";
 import { movedFrom } from "@/lib/client/week-adjustment";
 import styles from "./evidence.module.css";
 
@@ -48,6 +49,7 @@ export function Review({ today }: { today?: string }) {
       <div className={styles.summary} aria-label="Required block results">{([{ key: "complete", label: "Complete" }, { key: "partial", label: "Partial" }, { key: "skipped", label: "Skipped" }, { key: "replaced", label: "Replaced" }] as const).map((item) => <div key={item.key}><strong>{data.requiredSummary[item.key]}</strong><span>{item.label}</span></div>)}</div>
       <p className="muted small">{data.requiredSummary.total} required blocks in this period. {data.requiredSummary.not_started - upcoming} not started. {upcoming} upcoming. {data.requiredSummary.in_progress} in progress.</p>
       <p className="muted small">Added exercises are shown in session evidence but do not increase prescribed-work totals.</p>
+      <DailyNumbersTable from={range.from} to={range.to} />
       {!!data.missingCalibrationFields.length && <section><h2 className={styles.sectionLabel}>Missing calibration details</h2><ul className="plain-list">{data.missingCalibrationFields.map((entry, index) => { const block = data.sessions.flatMap((day) => day.blocks).find((b) => b.id === entry.blockId); const activity = block && blockActivities(block).find((candidate) => candidate.key === entry.exerciseKey); return <li key={index}><strong>{activity?.name ?? entry.exerciseKey.replaceAll("_", " ")}, set {entry.setNumber}</strong><p className="small muted">{dateLabel(entry.date, "short")} · {entry.fields.map((field) => ({ rir: "RIR", restSeconds: "Rest", loadValue: "Load", bandLabel: "Band name" }[field] ?? field.replaceAll("_", " "))).join(", ")} not recorded</p></li>; })}</ul></section>}
       {!!data.symptomNotes.length && <section><h2 className={styles.sectionLabel}>Symptom check-ins</h2><ul className="plain-list">{data.symptomNotes.map((entry, i) => <li key={i}><strong>{dateLabel(entry.date, "short")} · {entry.timing.replaceAll("_", " ")}</strong><p>Severity {entry.severity ?? "not recorded"}{entry.severity !== null ? "/10" : ""}{entry.note ? ` · ${entry.note}` : ""}</p></li>)}</ul></section>}
       <section className={styles.sessionList}><h2 className={styles.sectionLabel}>Sessions</h2>{!data.sessions.length ? <div className="empty-state"><p className="muted">No training has been recorded in this period.</p><Link className="button secondary" href="/">Go to Today</Link></div> : data.sessions.map((day: HistoryDay) => <section className={styles.session} key={day.date}><h2>{dateLabel(day.date)}</h2>{day.date > (today ?? chicagoDate()) && <p className="muted small">Upcoming prescribed work</p>}{day.blocks.map((block) => <BlockEvidence key={block.id} block={block} />)}</section>)}</section>

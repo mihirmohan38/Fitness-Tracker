@@ -9,6 +9,7 @@ import { ErrorNotice, Loading, Modal, Navigation, ResourceError } from "@/compon
 import { TrainingWeek } from "@/components/training-week";
 import { trainingFocus } from "@/lib/client/training-week";
 import { movedFrom } from "@/lib/client/week-adjustment";
+import { DailyNumbersLine } from "@/components/daily-numbers";
 import { canEditDayWorkout, DayWorkoutEditor, dayWorkoutProvenance, type DayWorkoutIntent } from "@/components/day-workout-editor";
 import styles from "./today.module.css";
 
@@ -51,7 +52,7 @@ export function Today({ initialDate }: { initialDate?: string }) {
     {saveNotice && <p className={styles.saveNotice} role="status">{saveNotice}</p>}
     {saveError && <ErrorNotice message={saveError} retry={() => { setSaveError(""); reload(); }} />}
     {error ? <ResourceError message={error} code={errorCode} retry={reload} /> : !currentData ? <Loading /> : <>
-      <section className={styles.titleArea} aria-labelledby="today-title"><h1 id="today-title">Today.</h1><p><strong>{currentData.progress.requiredCompleted}</strong> of {currentData.progress.requiredTotal} required blocks complete</p></section>
+      <section className={styles.titleArea} aria-labelledby="today-title"><h1 id="today-title">Today.</h1><p><strong>{currentData.progress.requiredCompleted}</strong> of {currentData.progress.requiredTotal} required blocks complete</p><DailyNumbersLine date={date} /></section>
       <section className={styles.rail} aria-label="Today's training blocks">
         {currentData.mainBlock ? <BlockCard block={currentData.mainBlock} current start={start} preview={setPreview} busy={busy} editWorkout={editableDay ? setWorkoutIntent : undefined} /> : <div className={styles.emptyState}><h2>Required work is recorded</h2><p>Review completed blocks below.</p></div>}
         {currentData.laterBlocks.map((block) => <BlockCard key={block.id} block={block} start={start} preview={setPreview} busy={busy} editWorkout={editableDay ? setWorkoutIntent : undefined} />)}

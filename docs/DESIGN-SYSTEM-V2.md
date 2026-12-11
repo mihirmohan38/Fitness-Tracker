@@ -110,6 +110,13 @@ The rail makes the day’s ordered work visible without turning blocks into gene
 - The next exercise and exact set are visible above one primary `Start next set` action.
 - No automatic advance.
 
+### Daily numbers
+
+- On Today, one line directly beneath the required-progress statement, shown only when the person has a daily target or a recorded value for that date. It lists only the parts that have a value or a target, for example `Steps 7,200 / 10,000 · 1,850 / 2,200 kcal · Protein 110 / 150 g`.
+- Muted, sentence-case text with tabular figures and a quiet bottom rule. No progress bars, percentages, color, icons or praise: the numbers are stated, not judged.
+- The line is the entry point for hand-entered steps: it opens the standard dialog with one numeric field and one filled `Save` action.
+- In the weekly Review, a compact ruled table titled `Daily numbers`: one row per day (steps, kcal, protein, carbs, fat), `—` for anything not recorded, and a final `Target` row. Shown only when the range has a target or a value. Never a chart.
+
 ### Navigation
 
 - Four durable destinations: Today, History, Program, Review.
@@ -126,7 +133,7 @@ The rail makes the day’s ordered work visible without turning blocks into gene
 
 ### Today
 
-Order: identity → date / week context → week navigator → `Today.` → required-progress statement → daily rail → bottom navigation.
+Order: identity → date / week context → week navigator → `Today.` → required-progress statement → daily numbers line (when present) → daily rail → bottom navigation.
 
 The page must answer “what do I do now?” before showing history, totals, achievements, or generic fitness content.
 
