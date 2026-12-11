@@ -11,7 +11,7 @@ import {
   type ProductionQueryLabel,
 } from "@/lib/server/production-data";
 
-import { hasPostgresTestDatabase, withIsolatedPostgres } from "./postgres-test-database";
+import { TEST_USER_ID, hasPostgresTestDatabase, withIsolatedPostgres } from "./postgres-test-database";
 
 async function seedProgram(sql: Sql): Promise<void> {
   await sql`
@@ -71,7 +71,7 @@ test("Today is three read-only queries before and after materialization", {
     const virtualBefore = await databaseSnapshot(sql);
     const virtualLabels: ProductionQueryLabel[] = [];
     const virtualStatements: string[] = [];
-    const previous = await getToday("2026-09-07", {
+    const previous = await getToday(TEST_USER_ID, "2026-09-07", {
       sql: trackedSql(sql, virtualStatements),
       onQuery: (label) => virtualLabels.push(label),
     });
@@ -80,7 +80,7 @@ test("Today is three read-only queries before and after materialization", {
     assertReadOnly(virtualStatements);
     assert.equal(await databaseSnapshot(sql), virtualBefore);
 
-    await mutateBlock(previous.mainBlock.id, { action: "complete" }, { sql });
+    await mutateBlock(TEST_USER_ID, previous.mainBlock.id, { action: "complete" }, { sql });
     await sql`
       insert into sets (
         block_id, exercise_key, set_number, load_mode, load_value,
@@ -90,9 +90,9 @@ test("Today is three read-only queries before and after materialization", {
         (${previous.mainBlock.id}, 'bench_press', 2, 'external_weight', 145, 'lb', 5, 1, '{}'::jsonb, '2026-09-07T12:05:00Z')
     `;
 
-    const target = await getToday("2026-09-14", { sql });
+    const target = await getToday(TEST_USER_ID, "2026-09-14", { sql });
     assert.ok(target.mainBlock);
-    await mutateBlock(target.mainBlock.id, { action: "start" }, { sql });
+    await mutateBlock(TEST_USER_ID, target.mainBlock.id, { action: "start" }, { sql });
     await sql`
       insert into sets (
         block_id, exercise_key, set_number, load_mode, load_value,
@@ -106,7 +106,7 @@ test("Today is three read-only queries before and after materialization", {
     const materializedBefore = await databaseSnapshot(sql);
     const labels: ProductionQueryLabel[] = [];
     const statements: string[] = [];
-    const today = await getToday("2026-09-14", {
+    const today = await getToday(TEST_USER_ID, "2026-09-14", {
       sql: trackedSql(sql, statements),
       onQuery: (label) => labels.push(label),
     });
@@ -136,7 +136,7 @@ test("Today continues the active regimen after its nominal program end", {
     const labels: ProductionQueryLabel[] = [];
     const statements: string[] = [];
 
-    const today = await getToday("2026-10-19", {
+    const today = await getToday(TEST_USER_ID, "2026-10-19", {
       sql: trackedSql(sql, statements),
       onQuery: (label) => labels.push(label),
     });
@@ -148,7 +148,7 @@ test("Today continues the active regimen after its nominal program end", {
     assertReadOnly(statements);
     assert.equal(await databaseSnapshot(sql), before);
 
-    const started = await mutateBlock(today.mainBlock!.id, { action: "start" }, { sql });
+    const started = await mutateBlock(TEST_USER_ID, today.mainBlock!.id, { action: "start" }, { sql });
     assert.equal(started.mainBlock?.status, "in_progress");
   });
 });

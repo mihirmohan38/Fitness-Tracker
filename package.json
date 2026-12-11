@@ -16,6 +16,8 @@
     "db:generate:program-migration": "node --import tsx scripts/generate-program-publication.ts",
     "db:publish:production": "node --import tsx src/db/production-seed.ts",
     "db:seed": "node --import tsx src/db/seed.ts",
+    "profile:invite": "node --import tsx scripts/profile-invite.ts",
+    "profile:claim-owner": "node --import tsx scripts/profile-claim-owner.ts",
     "db:generate": "drizzle-kit generate",
     "test:backend": "node --import tsx --test tests/backend/**/*.test.ts",
     "test:postgres": "node --import tsx --test tests/postgres/**/*.test.ts",
@@ -23,6 +25,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@supabase/ssr": "^0.12.7",
+    "@supabase/supabase-js": "^2.120.0",
     "@vercel/functions": "^3.9.7",
     "better-sqlite3": "^13.0.3",
     "drizzle-orm": "^0.45.2",
@@ -34,18 +38,18 @@
     "zod": "^4.5.4"
   },
   "devDependencies": {
-    "@tailwindcss/postcss": "^4",
     "@playwright/test": "^1.55.0",
+    "@tailwindcss/postcss": "^4",
     "@types/better-sqlite3": "^7.6.13",
     "@types/node": "^20",
     "@types/pg": "^8.23.1",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "drizzle-kit": "^0.31.5",
     "eslint": "^9",
     "eslint-config-next": "16.3.4",
     "tailwindcss": "^4",
     "tsx": "^4.20.6",
-    "drizzle-kit": "^0.31.5",
     "typescript": "^5"
   },
   "packageManager": "pnpm@11.19.0"

@@ -7,7 +7,9 @@ import { getTodayWithSql, textDate } from "@/lib/server/production-data";
 import { publishProductionProgram } from "@/db/production-seed";
 import { blockOnePlan } from "@/data/block-1";
 
-import { hasPostgresTestDatabase, withIsolatedPostgres } from "./postgres-test-database";
+import { TEST_USER_ID, applyMigrationsFrom, hasPostgresTestDatabase, withIsolatedPostgres } from "./postgres-test-database";
+
+const MULTI_USER_MIGRATION = "20261211120000";
 
 test("checked-in migrations build an isolated PostgreSQL database", {
   skip: !hasPostgresTestDatabase(),
@@ -32,10 +34,11 @@ test("checked-in migrations build an isolated PostgreSQL database", {
       order by indexname
     `;
     const indexNames = new Set(indexes.map((row) => row.indexname));
-    assert.ok(indexNames.has("days_date_key"));
-    assert.ok(indexNames.has("blocks_day_id_block_key_key"));
-    assert.ok(indexNames.has("sets_block_id_exercise_key_set_number_key"));
+    assert.ok(indexNames.has("days_user_date_key"));
+    assert.ok(indexNames.has("blocks_user_day_block_key"));
+    assert.ok(indexNames.has("sets_user_block_exercise_number_key"));
     assert.ok(indexNames.has("week_adjustments_pkey"));
+    assert.ok(indexNames.has("programs_one_active_per_user"));
 
     const blockColumns = await sql<{ column_name: string; is_nullable: string; column_default: string | null }[]>`
       select column_name, is_nullable, column_default
@@ -80,6 +83,9 @@ test("automatic v7 publication migration activates Lower B for the pinned test d
       "utf8",
     );
     await sql.unsafe(migration);
+    // The publication is replayed at its historical position; the ownership
+    // migration then runs over the published rows, as it does in production.
+    await applyMigrationsFrom(sql, MULTI_USER_MIGRATION);
 
     const active = await sql<{ id: string }[]>`select id from programs where active`;
     assert.deepEqual(active.map((row) => row.id), [blockOnePlan.id]);
@@ -92,9 +98,9 @@ test("automatic v7 publication migration activates Lower B for the pinned test d
       where program_id = ${blockOnePlan.id} and week_start = '2026-10-25'
     `;
     assert.equal(adjustment.mapping_json["2026-10-25"]?.lowerVariant, "lower_b");
-    const today = await getTodayWithSql("2026-10-25", sql);
+    const today = await getTodayWithSql(TEST_USER_ID, "2026-10-25", sql);
     assert.equal(today.mainBlock?.blockKey, "lower_b");
-  });
+  }, { migrationsBefore: MULTI_USER_MIGRATION });
 });
 
 test("day workout prescription migration upgrades existing days and is repeatable", {
@@ -200,7 +206,7 @@ test("production program publication is atomic, idempotent, and activates one im
     assert.equal(reboundDay.program_id, blockOnePlan.id);
     const reboundBlocks = await sql`select id from blocks where day_id = 'day_2026-10-25'`;
     assert.equal(reboundBlocks.length, 0);
-    const today = await getTodayWithSql("2026-10-25", sql);
+    const today = await getTodayWithSql(TEST_USER_ID, "2026-10-25", sql);
     assert.equal(today.mainBlock?.blockKey, "lower_b");
 
     await sql`update programs set name = 'Mutated' where id = ${blockOnePlan.id}`;

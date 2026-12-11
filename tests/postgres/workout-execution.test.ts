@@ -4,7 +4,7 @@ import type { Sql } from "postgres";
 import { blockOnePlan } from "@/data/block-1";
 import type { ProductionQuerySql, ProductionRootSql } from "@/lib/server/production-database";
 import { getBlock, getToday, getHistory, getProgram, getWeeklyReport, getWeekSchedule, modifyPrescription, mutateBlock, writeActivity, writeSet, type ProductionQueryLabel } from "@/lib/server/production-data";
-import { hasPostgresTestDatabase, withIsolatedPostgres } from "./postgres-test-database";
+import { TEST_USER_ID, hasPostgresTestDatabase, withIsolatedPostgres } from "./postgres-test-database";
 
 const options = { skip: !hasPostgresTestDatabase() };
 async function seed(sql: Sql) {
@@ -42,10 +42,10 @@ function readOnly(statements: string[], count: number) {
 test("block GET has three pure queries at small and dense history/library cardinality", options, async () => {
   await withIsolatedPostgres(async ({ sql }) => {
     await seed(sql);
-    await mutateBlock("2026-09-14_upper_a", { action: "start" }, { sql });
+    await mutateBlock(TEST_USER_ID, "2026-09-14_upper_a", { action: "start" }, { sql });
     const read = async () => {
       const before = await snapshot(sql); const statements: string[] = []; const labels: ProductionQueryLabel[] = [];
-      const result = await getBlock("2026-09-14_upper_a", { sql: tracked(sql, statements), onQuery: (label) => labels.push(label) });
+      const result = await getBlock(TEST_USER_ID, "2026-09-14_upper_a", { sql: tracked(sql, statements), onQuery: (label) => labels.push(label) });
       readOnly(statements, 3);
       assert.deepEqual(labels, ["block-context", "current-evidence", "exercise-memory"]);
       assert.equal(await snapshot(sql), before); return result.block;
@@ -71,11 +71,11 @@ test("program and week GETs are read-only with fixed query budgets", options, as
   await withIsolatedPostgres(async ({ sql }) => {
     await seed(sql);
     for (const populated of [false, true]) {
-      if (populated) await mutateBlock("2026-09-14_upper_a", { action: "start" }, { sql });
+      if (populated) await mutateBlock(TEST_USER_ID, "2026-09-14_upper_a", { action: "start" }, { sql });
       const before = await snapshot(sql); const statements: string[] = [];
-      await getProgram({ sql: tracked(sql, statements) }); readOnly(statements, 1);
+      await getProgram(TEST_USER_ID, { sql: tracked(sql, statements) }); readOnly(statements, 1);
       statements.length = 0;
-      await getWeekSchedule("2026-09-13", { sql: tracked(sql, statements) }); readOnly(statements, 3);
+      await getWeekSchedule(TEST_USER_ID, "2026-09-13", { sql: tracked(sql, statements) }); readOnly(statements, 3);
       assert.equal(await snapshot(sql), before);
     }
   });
@@ -85,42 +85,42 @@ test("Postgres writes commit snapshots and deltas without post-commit hydration"
   await withIsolatedPostgres(async ({ sql }) => {
     await seed(sql);
     const id = "2026-09-14_upper_a";
-    await mutateBlock(id, { action: "start" }, { sql });
+    await mutateBlock(TEST_USER_ID, id, { action: "start" }, { sql });
     const [block] = await sql`select * from blocks where id=${id}`;
     assert.equal(block.session_prescription_json.sourceProgram.id, blockOnePlan.id);
     const statements: string[] = []; const repository = { sql: tracked(sql, statements) };
     const input = { blockId: id, exerciseKey: "bench_press", setNumber: 1, loadMode: "external_weight" as const, loadValue: 100, loadUnit: "lb" as const, reps: 6, completed: true };
-    const first = await writeSet(input, repository);
+    const first = await writeSet(TEST_USER_ID, input, repository);
     assert.equal("block" in first, false); assert.equal(statements.at(-1), "commit");
     assert.equal(statements.some((statement) => statement.includes("exposure_rank")), false);
-    const retry = await writeSet(input, repository); assert.equal(retry.set.id, first.set.id);
-    const warmup = await writeActivity({ blockId: id, activityKey: "warmup", status: "complete", durationSeconds: 60 }, repository);
+    const retry = await writeSet(TEST_USER_ID, input, repository); assert.equal(retry.set.id, first.set.id);
+    const warmup = await writeActivity(TEST_USER_ID, { blockId: id, activityKey: "warmup", status: "complete", durationSeconds: 60 }, repository);
     assert.equal("block" in warmup, false); assert.equal(statements.at(-1), "commit");
-    const replacement = await modifyPrescription(id, { expectedRevision: 0, operation: { type: "replace", slotId: "bench_press", exerciseKey: "hack_squat", prescription: { sets: { min: 2, max: 2 } } } }, repository);
+    const replacement = await modifyPrescription(TEST_USER_ID, id, { expectedRevision: 0, operation: { type: "replace", slotId: "bench_press", exerciseKey: "hack_squat", prescription: { sets: { min: 2, max: 2 } } } }, repository);
     assert.equal(replacement.prescriptionRevision, 1); assert.equal(statements.at(-1), "commit");
     const before = await snapshot(sql);
-    await assert.rejects(modifyPrescription(id, { expectedRevision: 0, operation: { type: "skip", slotId: "bench_press" } }, { sql }), /another tab/);
+    await assert.rejects(modifyPrescription(TEST_USER_ID, id, { expectedRevision: 0, operation: { type: "skip", slotId: "bench_press" } }, { sql }), /another tab/);
     assert.equal(await snapshot(sql), before);
     await sql`update programs set active=false`;
     statements.length = 0;
-    const corrected = await writeSet({ id: first.set.id, loadValue: 105 }, repository);
+    const corrected = await writeSet(TEST_USER_ID, { id: first.set.id, loadValue: 105 }, repository);
     assert.equal(corrected.set.exerciseKey, "bench_press");
     assert.ok(statements.findIndex((statement) => statement.includes("from blocks")) < statements.findIndex((statement) => statement.includes("select * from sets") && statement.includes("for update")));
-    const edited = await writeActivity({ id: warmup.activity.id, blockId: id, activityKey: "warmup", status: "partial" }, { sql });
+    const edited = await writeActivity(TEST_USER_ID, { id: warmup.activity.id, blockId: id, activityKey: "warmup", status: "partial" }, { sql });
     assert.equal(edited.activity.completedAt, warmup.activity.completedAt);
-    assert.equal((await getBlock(id, { sql })).block.sessionPrescription!.slots.find((slot) => slot.slotId === "bench_press")!.effective.key, "hack_squat");
+    assert.equal((await getBlock(TEST_USER_ID, id, { sql })).block.sessionPrescription!.slots.find((slot) => slot.slotId === "bench_press")!.effective.key, "hack_squat");
   });
 });
 
 test("Postgres memory excludes today and drafts and compares original kg/lb values", options, async () => {
   await withIsolatedPostgres(async ({ sql }) => {
     await seed(sql);
-    for (const date of ["2026-09-07", "2026-09-14", "2026-09-21"]) await mutateBlock(`${date}_upper_a`, { action: "start" }, { sql });
-    const save = (date: string, setNumber: number, loadValue: number, loadUnit: "lb" | "kg" = "lb", completed = true) => writeSet({ blockId: `${date}_upper_a`, exerciseKey: "bench_press", setNumber, loadMode: "external_weight", loadValue, loadUnit, reps: 6, completed }, { sql });
+    for (const date of ["2026-09-07", "2026-09-14", "2026-09-21"]) await mutateBlock(TEST_USER_ID, `${date}_upper_a`, { action: "start" }, { sql });
+    const save = (date: string, setNumber: number, loadValue: number, loadUnit: "lb" | "kg" = "lb", completed = true) => writeSet(TEST_USER_ID, { blockId: `${date}_upper_a`, exerciseKey: "bench_press", setNumber, loadMode: "external_weight", loadValue, loadUnit, reps: 6, completed }, { sql });
     await save("2026-09-07", 1, 70, "kg");
     for (const [index, value] of [100, 110, 105].entries()) await save("2026-09-14", index + 1, value);
     await save("2026-09-14", 4, 999, "lb", false); await save("2026-09-21", 1, 999);
-    const memory = (await getBlock("2026-09-21_upper_a", { sql })).block.exerciseMemory!.bench_press;
+    const memory = (await getBlock(TEST_USER_ID, "2026-09-21_upper_a", { sql })).block.exerciseMemory!.bench_press;
     assert.deepEqual(memory.lastExposure!.sets.map((set) => set.loadValue), [100, 110, 105]);
     assert.equal(memory.record!.date, "2026-09-07"); assert.equal(memory.record!.set.loadUnit, "kg"); assert.equal(memory.record!.set.loadValue, 70);
   });
@@ -129,17 +129,17 @@ test("Postgres memory excludes today and drafts and compares original kg/lb valu
 test("Postgres retains a stored lower variant when an earlier completion is corrected", options, async () => {
   await withIsolatedPostgres(async ({ sql }) => {
     await seed(sql);
-    await mutateBlock("2026-09-06_lower_a", { action: "complete" }, { sql });
-    await mutateBlock("2026-09-13_lower_b", { action: "start" }, { sql });
-    await mutateBlock("2026-09-06_lower_a", { action: "partial" }, { sql });
-    assert.equal((await getToday("2026-09-13", { sql })).mainBlock!.blockKey, "lower_b");
-    assert.equal((await getToday("2026-09-13", { sql })).weekSchedule.days[0].movableBundle!.mainBlockKey, "lower_b");
+    await mutateBlock(TEST_USER_ID, "2026-09-06_lower_a", { action: "complete" }, { sql });
+    await mutateBlock(TEST_USER_ID, "2026-09-13_lower_b", { action: "start" }, { sql });
+    await mutateBlock(TEST_USER_ID, "2026-09-06_lower_a", { action: "partial" }, { sql });
+    assert.equal((await getToday(TEST_USER_ID, "2026-09-13", { sql })).mainBlock!.blockKey, "lower_b");
+    assert.equal((await getToday(TEST_USER_ID, "2026-09-13", { sql })).weekSchedule.days[0].movableBundle!.mainBlockKey, "lower_b");
     const statements: string[] = [];
     const before = await snapshot(sql);
-    assert.equal((await getWeekSchedule("2026-09-13", { sql: tracked(sql, statements) })).days[0].focus, "Lower B");
+    assert.equal((await getWeekSchedule(TEST_USER_ID, "2026-09-13", { sql: tracked(sql, statements) })).days[0].focus, "Lower B");
     readOnly(statements, 3);
     assert.equal(await snapshot(sql), before);
-    assert.equal((await getHistory({ date: "2026-09-13" }, { sql })).days[0].blocks[0].blockKey, "lower_b");
+    assert.equal((await getHistory(TEST_USER_ID, { date: "2026-09-13" }, { sql })).days[0].blocks[0].blockKey, "lower_b");
   });
 });
 
@@ -147,13 +147,13 @@ test("Postgres Today and Review preserve old program context after later activat
   await withIsolatedPostgres(async ({ sql }) => {
     await seed(sql);
     const id = "2026-09-14_upper_a";
-    await mutateBlock(id, { action: "start" }, { sql });
+    await mutateBlock(TEST_USER_ID, id, { action: "start" }, { sql });
     const future = structuredClone(blockOnePlan); future.id = "next-program"; future.version = "next"; future.startsOn = "2027-01-03";
     await sql`update programs set active=false`;
     await sql`insert into programs(id,name,version,starts_on,plan_json,active) values (${future.id},${future.name},${future.version},${future.startsOn},${JSON.stringify(future)}::jsonb,true)`;
-    const today = await getToday("2026-09-14", { sql });
+    const today = await getToday(TEST_USER_ID, "2026-09-14", { sql });
     assert.equal(today.program.id, blockOnePlan.id); assert.equal(today.weekSchedule.program.id, blockOnePlan.id);
-    const review = await getWeeklyReport("2026-09-14", "2026-09-14", { sql });
+    const review = await getWeeklyReport(TEST_USER_ID, "2026-09-14", "2026-09-14", { sql });
     assert.equal(review.sessions[0].blocks[0].id, id); assert.equal(review.program.id, blockOnePlan.id);
   });
 });

@@ -18,7 +18,7 @@ type Row = Record<string, any>;
 type QuerySql = ProductionQuerySql;
 export type ProductionQueryLabel = "block-context" | "exercise-memory" | "program-seed" | "program" | "week-state" | "lower-variant" | "day-write" | "week-block-state" | "current-evidence" | "prior-evidence" | "bulk-state" | "bulk-prior-evidence" | "mutation" | "history" | "export";
 export interface ProductionRepositoryOptions { sql?: Sql | ProductionRootSql; onQuery?: (label: ProductionQueryLabel) => void }
-type Context = { sql: QuerySql; root: ProductionRootSql; injected: boolean; onQuery?: (label: ProductionQueryLabel) => void };
+type Context = { userId: string; sql: QuerySql; root: ProductionRootSql; injected: boolean; onQuery?: (label: ProductionQueryLabel) => void };
 type TaggedEvidenceRow = { row_kind: "set" | "activity" | "previous_block" | "previous_set" | "previous_activity" | "baseline"; group_key: string; payload: Row };
 type BulkStateRow = { row_kind: "program" | "day" | "block" | "week" | "lower"; group_key: string; payload: Row };
 type BulkPriorEvidenceRow = TaggedEvidenceRow & { target_date: string };
@@ -38,7 +38,10 @@ const terminal = new Set<BlockStatus>(["complete", "partial", "skipped", "replac
 const globalForDb = globalThis as typeof globalThis & { trainingPostgres?: ProductionRootSql; trainingProgramSeed?: Promise<void> };
 function databaseUrl() { if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required in hosted deployments."); return process.env.DATABASE_URL; }
 function defaultDb(): ProductionRootSql { return globalForDb.trainingPostgres ??= createProductionDatabase(databaseUrl()).sql; }
-function context(options?: ProductionRepositoryOptions): Context { const root = (options?.sql ?? defaultDb()) as unknown as ProductionRootSql; return { sql: root, root, injected: Boolean(options?.sql), onQuery: options?.onQuery }; }
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** The shared hosted connection, for modules outside the training repository (profiles). */
+export function hostedDatabase(): ProductionRootSql { return defaultDb(); }
+function context(userId: string, options?: ProductionRepositoryOptions): Context { if (typeof userId !== "string" || !uuidPattern.test(userId)) throw new Error("A profile id is required for data access."); const root = (options?.sql ?? defaultDb()) as unknown as ProductionRootSql; return { userId, sql: root, root, injected: Boolean(options?.sql), onQuery: options?.onQuery }; }
 function inTransaction(parent: Context, sql: QuerySql): Context { return { ...parent, sql }; }
 function query(ctx: Context, label: ProductionQueryLabel): QuerySql { ctx.onQuery?.(label); return ctx.sql; }
 
@@ -54,11 +57,11 @@ function virtualBlockReference(id: string): { date: string; blockKey: string } |
   return { date: match[1], blockKey: match[2] };
 }
 
-async function activePlan(ctx: Context): Promise<BlockOnePlan> { const [row] = await query(ctx, "program")`select plan_json from programs where active=true order by id limit 1` as Row[]; if (!row) throw new Error("No active training program."); return parse(row.plan_json, blockOnePlan); }
+async function activePlan(ctx: Context): Promise<BlockOnePlan> { const [row] = await query(ctx, "program")`select plan_json from programs where user_id=${ctx.userId}::uuid and active=true order by id limit 1` as Row[]; if (!row) throw new Error("No active training program."); return parse(row.plan_json, blockOnePlan); }
 function programSummary(plan: BlockOnePlan, date: string): ProgramSummary { const weekNumber = Math.floor(calendarDaysBetween(plan.startsOn, date) / 7) + 1; return { id: plan.id, name: plan.name, version: plan.version, startsOn: plan.startsOn, weekNumber, totalWeeks: plan.totalWeeks, isCalibration: plan.calibrationWeeks.includes(weekNumber) }; }
-async function lowerKey(ctx: Context, date: string): Promise<"lower_a" | "lower_b"> { const [row] = await query(ctx, "lower-variant")`select count(*)::int as count from blocks b join days d on d.id=b.day_id where d.date < ${date}::date and b.status='complete' and b.block_key in ('lower_a','lower_b')` as Row[]; return Number(row?.count ?? 0) % 2 === 0 ? "lower_a" : "lower_b"; }
+async function lowerKey(ctx: Context, date: string): Promise<"lower_a" | "lower_b"> { const [row] = await query(ctx, "lower-variant")`select count(*)::int as count from blocks b join days d on d.user_id=b.user_id and d.id=b.day_id where b.user_id=${ctx.userId}::uuid and d.date < ${date}::date and b.status='complete' and b.block_key in ('lower_a','lower_b')` as Row[]; return Number(row?.count ?? 0) % 2 === 0 ? "lower_a" : "lower_b"; }
 function weekStateFromRow(row: Row | undefined, weekStart: string): WeekState { return row ? { mapping: parseWeekMapping(parse(row.mapping_json, null), weekStart), previous: row.previous_mapping_json == null ? null : parseWeekMapping(parse(row.previous_mapping_json, null), weekStart), revision: Number(row.revision) } : { mapping: {}, previous: null, revision: 0 }; }
-async function readMapping(ctx: Context, plan: BlockOnePlan, weekStart: string): Promise<WeekState> { const [row] = await query(ctx, "week-state")`select mapping_json,previous_mapping_json,revision from week_adjustments where program_id=${plan.id} and week_start=${weekStart}::date` as Row[]; return weekStateFromRow(row, weekStart); }
+async function readMapping(ctx: Context, plan: BlockOnePlan, weekStart: string): Promise<WeekState> { const [row] = await query(ctx, "week-state")`select mapping_json,previous_mapping_json,revision from week_adjustments where user_id=${ctx.userId}::uuid and program_id=${plan.id} and week_start=${weekStart}::date` as Row[]; return weekStateFromRow(row, weekStart); }
 async function resolvedPlan(ctx: Context, plan: BlockOnePlan, date: string, mapping?: WeekMapping, knownLower?: "lower_a" | "lower_b"): Promise<ResolvedPlanBlock[]> { const weekStart = weekStartForDate(plan, date); const saved = mapping ?? (await readMapping(ctx, plan, weekStart)).mapping; const origin = movableDates(weekStart).includes(date) ? originForDate(weekStart, date, saved) : null; const lowerDate = origin?.originDate ?? date; const lower = origin?.lowerVariant ?? pinnedLowerVariant(plan, lowerDate) ?? knownLower ?? await lowerKey(ctx, lowerDate); return resolvedBlocksForDate(weekStart, date, saved, lower, plan); }
 function pristine(row: Row): boolean { return row.status === "not_started" && !row.started_at && !row.completed_at && !row.replacement && !String(row.note ?? "").trim() && !row.session_prescription_json && !row.has_sets && !row.has_activities; }
 
@@ -82,15 +85,15 @@ function withDayWorkoutSlots(plan: BlockOnePlan, date: string, resolved: Resolve
 
 async function reconcileDay(ctx: Context, plan: BlockOnePlan, date: string, mapping: WeekMapping, prescribed?: ResolvedPlanBlock[]): Promise<{ dayId: string; resolved: ResolvedPlanBlock[] }> {
   const dayId = `day_${date}`;
-  await query(ctx, "day-write")`insert into days (id,date,program_id) values (${dayId},${date},${plan.id}) on conflict (date) do nothing`;
+  await query(ctx, "day-write")`insert into days (user_id,id,date,program_id) values (${ctx.userId}::uuid,${dayId},${date},${plan.id}) on conflict (user_id,date) do nothing`;
   const resolved = prescribed ?? await resolvedPlan(ctx, plan, date, mapping);
   const expected = new Set(resolved.map((item) => item.block.key));
   const knownMovable = new Set<string>(Object.values(blockOneMovementPolicy).flat());
-  const existing = await query(ctx, "day-write")`select b.*, exists(select 1 from sets s where s.block_id=b.id) as has_sets, exists(select 1 from activities a where a.block_id=b.id) as has_activities from blocks b where b.day_id=${dayId}` as Row[];
-  for (const row of existing) { if (expected.has(row.block_key) || !knownMovable.has(row.block_key)) continue; if (!pristine(row)) throw new Error("Training already started or recorded."); const deleted = await query(ctx, "day-write")`delete from blocks where id=${row.id} returning id` as Row[]; if (deleted.length !== 1) throw new Error("The week changed while saving."); }
-  const after = await query(ctx, "day-write")`select block_key from blocks where day_id=${dayId}` as Row[];
+  const existing = await query(ctx, "day-write")`select b.*, exists(select 1 from sets s where s.user_id=b.user_id and s.block_id=b.id) as has_sets, exists(select 1 from activities a where a.user_id=b.user_id and a.block_id=b.id) as has_activities from blocks b where b.user_id=${ctx.userId}::uuid and b.day_id=${dayId}` as Row[];
+  for (const row of existing) { if (expected.has(row.block_key) || !knownMovable.has(row.block_key)) continue; if (!pristine(row)) throw new Error("Training already started or recorded."); const deleted = await query(ctx, "day-write")`delete from blocks where user_id=${ctx.userId}::uuid and id=${row.id} returning id` as Row[]; if (deleted.length !== 1) throw new Error("The week changed while saving."); }
+  const after = await query(ctx, "day-write")`select block_key from blocks where user_id=${ctx.userId}::uuid and day_id=${dayId}` as Row[];
   const present = new Set(after.map((row) => row.block_key));
-  for (const item of resolved) { if (present.has(item.block.key)) continue; const id = virtualBlockId(date, item.block.key); await query(ctx, "day-write")`insert into blocks (id,day_id,block_key,status) values (${id},${dayId},${item.block.key},'not_started')`; }
+  for (const item of resolved) { if (present.has(item.block.key)) continue; const id = virtualBlockId(date, item.block.key); await query(ctx, "day-write")`insert into blocks (user_id,id,day_id,block_key,status) values (${ctx.userId}::uuid,${id},${dayId},${item.block.key},'not_started')`; }
   return { dayId, resolved };
 }
 
@@ -100,10 +103,10 @@ function loggedBaseline(row: Row): ExerciseBaseline { const entry = setEntry(row
 
 async function weekBlockState(ctx: Context, weekStart: string): Promise<{ rows: WeekBlockState[]; lower: "lower_a" | "lower_b" }> {
   const weekEnd = addCalendarDays(weekStart, 6);
-  const tagged = await query(ctx, "week-block-state")`with week_blocks as (select b.*, d.date, d.workout_prescription_json, exists(select 1 from sets s where s.block_id=b.id) as has_sets, exists(select 1 from activities a where a.block_id=b.id) as has_activities from blocks b join days d on d.id=b.day_id where d.date between ${weekStart}::date and ${weekEnd}::date) select 'block'::text as row_kind, coalesce(wb.date::text,'') as group_key, to_jsonb(wb) as payload from week_blocks wb union all select 'lower_count', ${weekStart}::text, jsonb_build_object('count', (select count(*)::int from blocks b join days d on d.id=b.day_id where d.date < ${weekStart}::date and b.status='complete' and b.block_key in ('lower_a','lower_b')))` as Array<{ row_kind: string; group_key: string; payload: Row }>;
+  const tagged = await query(ctx, "week-block-state")`with week_blocks as (select b.*, d.date, d.workout_prescription_json, exists(select 1 from sets s where s.user_id=b.user_id and s.block_id=b.id) as has_sets, exists(select 1 from activities a where a.user_id=b.user_id and a.block_id=b.id) as has_activities from blocks b join days d on d.user_id=b.user_id and d.id=b.day_id where b.user_id=${ctx.userId}::uuid and d.date between ${weekStart}::date and ${weekEnd}::date) select 'block'::text as row_kind, coalesce(wb.date::text,'') as group_key, to_jsonb(wb) as payload from week_blocks wb union all select 'lower_count', ${weekStart}::text, jsonb_build_object('count', (select count(*)::int from blocks b join days d on d.user_id=b.user_id and d.id=b.day_id where b.user_id=${ctx.userId}::uuid and d.date < ${weekStart}::date and b.status='complete' and b.block_key in ('lower_a','lower_b')))` as Array<{ row_kind: string; group_key: string; payload: Row }>;
   const count = Number(tagged.find((row) => row.row_kind === "lower_count")?.payload?.count ?? 0); const rows = tagged.filter((row) => row.row_kind === "block").map((row) => ({ ...row.payload, date: textDate(row.payload.date)! })) as WeekBlockState[]; return { rows, lower: count % 2 === 0 ? "lower_a" : "lower_b" };
 }
-async function currentEvidence(ctx: Context, blockIds: string[]): Promise<TaggedEvidenceRow[]> { if (!blockIds.length) return []; return await query(ctx, "current-evidence")`select 'set'::text as row_kind,s.block_id as group_key,to_jsonb(s) as payload from sets s where s.block_id=any(${ctx.sql.array(blockIds)}::text[]) union all select 'activity',a.block_id,to_jsonb(a) from activities a where a.block_id=any(${ctx.sql.array(blockIds)}::text[])` as TaggedEvidenceRow[]; }
+async function currentEvidence(ctx: Context, blockIds: string[]): Promise<TaggedEvidenceRow[]> { if (!blockIds.length) return []; return await query(ctx, "current-evidence")`select 'set'::text as row_kind,s.block_id as group_key,to_jsonb(s) as payload from sets s where s.user_id=${ctx.userId}::uuid and s.block_id=any(${ctx.sql.array(blockIds)}::text[]) union all select 'activity',a.block_id,to_jsonb(a) from activities a where a.user_id=${ctx.userId}::uuid and a.block_id=any(${ctx.sql.array(blockIds)}::text[])` as TaggedEvidenceRow[]; }
 
 function appendToMap<T>(target: Map<string, T[]>, key: string, value: T) { target.set(key, [...(target.get(key) ?? []), value]); }
 function assembleBlocks(date: string, rows: Row[], resolved: ResolvedDayPlanBlock[], current: TaggedEvidenceRow[], prior: TaggedEvidenceRow[]): TrainingBlock[] {
@@ -141,34 +144,35 @@ function pushMap<T>(target: Map<string, T[]>, key: string, value: T): void {
 async function readBulkProjection(ctx: Context, dates: string[]): Promise<BulkProjection> {
   const rows = await query(ctx, "bulk-state")`
     with active_program as (
-      select * from programs where active=true order by id limit 1
+      select * from programs where user_id=${ctx.userId}::uuid and active=true order by id limit 1
     ), requested_dates(date) as (
       select distinct unnest(${ctx.sql.array(dates)}::text[])::date
     )
     select 'program'::text as row_kind, ap.id as group_key, to_jsonb(ap) as payload
-    from programs ap where ap.active=true or exists(select 1 from days d where d.program_id=ap.id and d.date=any(${ctx.sql.array(dates)}::text[]::date[]))
+    from programs ap where ap.user_id=${ctx.userId}::uuid and (ap.active=true or exists(select 1 from days d where d.user_id=ap.user_id and d.program_id=ap.id and d.date=any(${ctx.sql.array(dates)}::text[]::date[])))
     union all
     select 'day', d.date::text, to_jsonb(d)
     from days d join requested_dates rd on rd.date=d.date
+    where d.user_id=${ctx.userId}::uuid
     union all
     select 'block', d.date::text, to_jsonb(b) || jsonb_build_object(
       'date', d.date::text,
-      'has_sets', exists(select 1 from sets s where s.block_id=b.id),
-      'has_activities', exists(select 1 from activities a where a.block_id=b.id)
+      'has_sets', exists(select 1 from sets s where s.user_id=b.user_id and s.block_id=b.id),
+      'has_activities', exists(select 1 from activities a where a.user_id=b.user_id and a.block_id=b.id)
     )
-    from blocks b join days d on d.id=b.day_id
-    where exists (
+    from blocks b join days d on d.user_id=b.user_id and d.id=b.day_id
+    where b.user_id=${ctx.userId}::uuid and exists (
       select 1 from requested_dates rd
       where d.date between rd.date - extract(dow from rd.date)::int
         and rd.date - extract(dow from rd.date)::int + 6
     )
     union all
     select 'week', wa.week_start::text, to_jsonb(wa)
-    from week_adjustments wa
+    from week_adjustments wa where wa.user_id=${ctx.userId}::uuid
     union all
     select 'lower', d.date::text, jsonb_build_object('date', d.date::text, 'block_key', b.block_key)
-    from blocks b join days d on d.id=b.day_id
-    where b.status='complete' and b.block_key in ('lower_a','lower_b')
+    from blocks b join days d on d.user_id=b.user_id and d.id=b.day_id
+    where b.user_id=${ctx.userId}::uuid and b.status='complete' and b.block_key in ('lower_a','lower_b')
   ` as BulkStateRow[];
 
   const program = rows.find((row) => row.row_kind === "program" && row.payload.active)?.payload;
@@ -264,8 +268,8 @@ async function bulkPriorEvidence(ctx: Context, dates: string[], blockKeys: strin
     ), latest_blocks as (
       select distinct on (rd.target_date,b.block_key) rd.target_date,b.*,d.date
       from requested_dates rd
-      join blocks b on b.block_key in (select block_key from requested_blocks)
-      join days d on d.id=b.day_id
+      join blocks b on b.user_id=${ctx.userId}::uuid and b.block_key in (select block_key from requested_blocks)
+      join days d on d.user_id=b.user_id and d.id=b.day_id
       where d.date<rd.target_date and b.status<>'not_started'
       order by rd.target_date,b.block_key,d.date desc,b.id desc
     ), requested_exercises(exercise_key) as (
@@ -273,9 +277,9 @@ async function bulkPriorEvidence(ctx: Context, dates: string[], blockKeys: strin
     ), latest_sets as (
       select distinct on (rd.target_date,s.exercise_key) rd.target_date,s.*,d.date
       from requested_dates rd
-      join sets s on s.exercise_key in (select exercise_key from requested_exercises)
-      join blocks b on b.id=s.block_id
-      join days d on d.id=b.day_id
+      join sets s on s.user_id=${ctx.userId}::uuid and s.exercise_key in (select exercise_key from requested_exercises)
+      join blocks b on b.user_id=s.user_id and b.id=s.block_id
+      join days d on d.user_id=b.user_id and d.id=b.day_id
       where d.date<rd.target_date and s.completed_at is not null
       order by rd.target_date,s.exercise_key,d.date desc,s.completed_at desc,s.id desc
     )
@@ -283,10 +287,10 @@ async function bulkPriorEvidence(ctx: Context, dates: string[], blockKeys: strin
     from latest_blocks lb
     union all
     select lb.target_date::text,'previous_set',lb.block_key,to_jsonb(s)
-    from latest_blocks lb join sets s on s.block_id=lb.id
+    from latest_blocks lb join sets s on s.user_id=lb.user_id and s.block_id=lb.id
     union all
     select lb.target_date::text,'previous_activity',lb.block_key,to_jsonb(a)
-    from latest_blocks lb join activities a on a.block_id=lb.id
+    from latest_blocks lb join activities a on a.user_id=lb.user_id and a.block_id=lb.id
     union all
     select ls.target_date::text,'baseline',ls.exercise_key,to_jsonb(ls) - 'target_date'
     from latest_sets ls
@@ -394,9 +398,9 @@ function assembleWeekSchedule(
 }
 function assembleToday(date:string,dayId:string,plan:BlockOnePlan,blocks:TrainingBlock[],weekSchedule:WeekScheduleResponse,storedDay:Row|undefined):TodayResponse { const completedBlocks=blocks.filter((block)=>terminal.has(block.status));const open=blocks.filter((block)=>!terminal.has(block.status));const mainBlock=open.find((block)=>block.status==="in_progress")??open.find((block)=>block.category==="main")??open.find((block)=>block.required)??null;const required=blocks.filter((block)=>block.required);return{date,dayId,dayName:calendarDayName(date),program:programSummary(plan,date),progress:{requiredCompleted:required.filter((block)=>block.status==="complete"||block.status==="replaced").length,requiredTotal:required.length},mainBlock,laterBlocks:open.filter((block)=>block.id!==mainBlock?.id&&block.category!=="optional"),optionalBlocks:open.filter((block)=>block.id!==mainBlock?.id&&block.category==="optional"),completedBlocks,weekSchedule,dayWorkoutPrescription:parseDayWorkoutPrescription(storedDay?.workout_prescription_json),dayWorkoutRevision:Number(storedDay?.workout_prescription_revision??0),workoutLibrary:programWorkoutLibrary(plan)}; }
 
-export async function getToday(date: string, options?: ProductionRepositoryOptions): Promise<TodayResponse> {
+export async function getToday(userId: string, date: string, options?: ProductionRepositoryOptions): Promise<TodayResponse> {
   assertIsoDate(date);
-  const ctx = context(options);
+  const ctx = context(userId, options);
   const projection = await readBulkProjection(ctx, [date]);
   const plan = projectionPlanForDate(projection, date);
   const offset = calendarDaysBetween(plan.startsOn, date);
@@ -425,20 +429,20 @@ export async function getToday(date: string, options?: ProductionRepositoryOptio
     projection.days.get(date),
   );
 }
-export function getTodayWithSql(date:string,sql:Sql | ProductionRootSql,onQuery?:(label:ProductionQueryLabel)=>void):Promise<TodayResponse>{return getToday(date,{sql,onQuery});}
+export function getTodayWithSql(userId:string,date:string,sql:Sql | ProductionRootSql,onQuery?:(label:ProductionQueryLabel)=>void):Promise<TodayResponse>{return getToday(userId,date,{sql,onQuery});}
 
-export async function mutateDayWorkouts(date: string, input: DayWorkoutMutationInput, options?: ProductionRepositoryOptions): Promise<TodayResponse> {
+export async function mutateDayWorkouts(userId: string, date: string, input: DayWorkoutMutationInput, options?: ProductionRepositoryOptions): Promise<TodayResponse> {
   assertIsoDate(date);
   if (date < chicagoDate()) throw new Error("Past dates cannot be changed.");
-  const ctx = context(options);
+  const ctx = context(userId, options);
   await ctx.root.begin(async (transaction) => {
     const tx = inTransaction(ctx, transaction);
     const [programRow] = await query(tx, "mutation")`
       select p.id,p.plan_json
       from programs p
-      where p.id=coalesce(
-        (select program_id from days where date=${date}::date),
-        (select id from programs where active=true order by id limit 1)
+      where p.user_id=${ctx.userId}::uuid and p.id=coalesce(
+        (select program_id from days where user_id=${ctx.userId}::uuid and date=${date}::date),
+        (select id from programs where user_id=${ctx.userId}::uuid and active=true order by id limit 1)
       )
     ` as Row[];
     if (!programRow) throw new Error("No active training program.");
@@ -448,14 +452,14 @@ export async function mutateDayWorkouts(date: string, input: DayWorkoutMutationI
 
     const dayId = `day_${date}`;
     await query(tx, "mutation")`
-      insert into days (id,date,program_id)
-      values (${dayId},${date}::date,${plan.id})
-      on conflict (date) do nothing
+      insert into days (user_id,id,date,program_id)
+      values (${ctx.userId}::uuid,${dayId},${date}::date,${plan.id})
+      on conflict (user_id,date) do nothing
     `;
     const [day] = await query(tx, "mutation")`
       select d.*,p.plan_json
-      from days d join programs p on p.id=d.program_id
-      where d.date=${date}::date
+      from days d join programs p on p.user_id=d.user_id and p.id=d.program_id
+      where d.user_id=${ctx.userId}::uuid and d.date=${date}::date
       for update of d
     ` as Row[];
     if (!day) throw new Error("Training day not found.");
@@ -468,10 +472,10 @@ export async function mutateDayWorkouts(date: string, input: DayWorkoutMutationI
     const snapshot = existingSnapshot ?? createDayWorkoutPrescription(storedPlan, date, defaults);
     const blockRows = await query(tx, "mutation")`
       select b.*,
-        exists(select 1 from sets s where s.block_id=b.id) as has_sets,
-        exists(select 1 from activities a where a.block_id=b.id) as has_activities
+        exists(select 1 from sets s where s.user_id=b.user_id and s.block_id=b.id) as has_sets,
+        exists(select 1 from activities a where a.user_id=b.user_id and a.block_id=b.id) as has_activities
       from blocks b
-      where b.day_id=${day.id}
+      where b.user_id=${ctx.userId}::uuid and b.day_id=${day.id}
       for update of b
     ` as Row[];
     const rowsByKey = new Map(blockRows.map((row) => [String(row.block_key), row]));
@@ -490,15 +494,15 @@ export async function mutateDayWorkouts(date: string, input: DayWorkoutMutationI
       const row = rowsByKey.get(key);
       if (!row) continue;
       if (!pristine(row)) throw new Error("This workout has started and can no longer be changed.");
-      const deleted = await query(tx, "mutation")`delete from blocks where id=${row.id} returning id` as Row[];
+      const deleted = await query(tx, "mutation")`delete from blocks where user_id=${ctx.userId}::uuid and id=${row.id} returning id` as Row[];
       if (deleted.length !== 1) throw new StaleDayError();
     }
     const currentKeys = new Set(snapshot.slots.map((slot) => slot.effective.key));
     for (const key of nextKeys) {
       if (currentKeys.has(key) || rowsByKey.has(key)) continue;
       await query(tx, "mutation")`
-        insert into blocks (id,day_id,block_key,status)
-        values (${virtualBlockId(date, key)},${day.id},${key},'not_started')
+        insert into blocks (user_id,id,day_id,block_key,status)
+        values (${ctx.userId}::uuid,${virtualBlockId(date, key)},${day.id},${key},'not_started')
       `;
     }
 
@@ -507,51 +511,51 @@ export async function mutateDayWorkouts(date: string, input: DayWorkoutMutationI
       update days
       set workout_prescription_json=${activeOverride ? json(next) : null}::jsonb,
           workout_prescription_revision=workout_prescription_revision+1
-      where id=${day.id} and workout_prescription_revision=${revision}
+      where user_id=${ctx.userId}::uuid and id=${day.id} and workout_prescription_revision=${revision}
       returning workout_prescription_revision
     ` as Row[];
     if (updated.length !== 1) throw new StaleDayError();
   });
-  return getToday(date, options);
+  return getToday(userId, date, options);
 }
 
 async function materializeBlockForMutation(ctx: Context, id: string): Promise<Row> {
-  const existing = await query(ctx, "mutation")`select b.*,d.date,d.workout_prescription_json,d.workout_prescription_revision,p.plan_json from blocks b join days d on d.id=b.day_id join programs p on p.id=d.program_id where b.id=${id} for update of b` as Row[];
+  const existing = await query(ctx, "mutation")`select b.*,d.date,d.workout_prescription_json,d.workout_prescription_revision,p.plan_json from blocks b join days d on d.user_id=b.user_id and d.id=b.day_id join programs p on p.user_id=d.user_id and p.id=d.program_id where b.user_id=${ctx.userId}::uuid and b.id=${id} for update of b` as Row[];
   if (existing[0]) return existing[0];
   const reference = virtualBlockReference(id);
   if (!reference) throw new Error("Block not found.");
   const [programRow] = await query(ctx, "program")`
     select p.plan_json,d.workout_prescription_json,d.workout_prescription_revision
     from programs p
-    left join days d on d.program_id=p.id and d.date=${reference.date}::date
-    where p.id=coalesce((select program_id from days where date=${reference.date}::date),(select id from programs where active=true order by id limit 1))
+    left join days d on d.user_id=p.user_id and d.program_id=p.id and d.date=${reference.date}::date
+    where p.user_id=${ctx.userId}::uuid and p.id=coalesce((select program_id from days where user_id=${ctx.userId}::uuid and date=${reference.date}::date),(select id from programs where user_id=${ctx.userId}::uuid and active=true order by id limit 1))
   ` as Row[];
   if (!programRow) throw new Error("No active training program.");
   const plan = parse<BlockOnePlan>(programRow.plan_json, blockOnePlan);
   const offset = calendarDaysBetween(plan.startsOn, reference.date);
   if (offset < 0) throw new Error("Block not found.");
   const weekStart = weekStartForDate(plan, reference.date);
-  await query(ctx, "mutation")`insert into week_adjustments (program_id,week_start,mapping_json,revision,updated_at) values (${plan.id},${weekStart}::date,'{}'::jsonb,0,now()) on conflict do nothing`;
-  const [week] = await query(ctx, "mutation")`select mapping_json,previous_mapping_json,revision from week_adjustments where program_id=${plan.id} and week_start=${weekStart}::date for update` as Row[];
-  await query(ctx, "mutation")`select pg_advisory_xact_lock(hashtext('training-log:lower-alternation'))`;
+  await query(ctx, "mutation")`insert into week_adjustments (user_id,program_id,week_start,mapping_json,revision,updated_at) values (${ctx.userId}::uuid,${plan.id},${weekStart}::date,'{}'::jsonb,0,now()) on conflict do nothing`;
+  const [week] = await query(ctx, "mutation")`select mapping_json,previous_mapping_json,revision from week_adjustments where user_id=${ctx.userId}::uuid and program_id=${plan.id} and week_start=${weekStart}::date for update` as Row[];
+  await query(ctx, "mutation")`select pg_advisory_xact_lock(hashtext('training-log:lower-alternation:' || ${ctx.userId}::text))`;
   const state = weekStateFromRow(week, weekStart);
   const defaults = await resolvedPlan(ctx, plan, reference.date, state.mapping);
   const resolved = withDayWorkoutSlots(plan, reference.date, defaults, parseDayWorkoutPrescription(programRow.workout_prescription_json));
   if (!resolved.some((item) => item.block.key === reference.blockKey)) throw new Error("Block not found.");
   await reconcileDay(ctx, plan, reference.date, state.mapping, resolved);
-  const [materialized] = await query(ctx, "mutation")`select b.*,d.date,d.workout_prescription_json,d.workout_prescription_revision,p.plan_json from blocks b join days d on d.id=b.day_id join programs p on p.id=d.program_id where b.id=${id} for update of b` as Row[];
+  const [materialized] = await query(ctx, "mutation")`select b.*,d.date,d.workout_prescription_json,d.workout_prescription_revision,p.plan_json from blocks b join days d on d.user_id=b.user_id and d.id=b.day_id join programs p on p.user_id=d.user_id and p.id=d.program_id where b.user_id=${ctx.userId}::uuid and b.id=${id} for update of b` as Row[];
   if (!materialized) throw new Error("Block not found.");
   return materialized;
 }
 
-export async function getBlock(id: string, options?: ProductionRepositoryOptions) {
-  const ctx = context(options);
+export async function getBlock(userId: string, id: string, options?: ProductionRepositoryOptions) {
+  const ctx = context(userId, options);
   const [row] = await query(ctx, "block-context")`
     select b.*,d.date,d.workout_prescription_json,d.workout_prescription_revision,p.plan_json,wa.mapping_json,
-      (select count(*)::int from blocks lb join days ld on ld.id=lb.day_id where ld.date<d.date and lb.status='complete' and lb.block_key in ('lower_a','lower_b')) as lower_count
-    from blocks b join days d on d.id=b.day_id join programs p on p.id=d.program_id
-    left join week_adjustments wa on wa.program_id=p.id and wa.week_start=d.date-extract(dow from d.date)::int
-    where b.id=${id}` as Row[];
+      (select count(*)::int from blocks lb join days ld on ld.user_id=lb.user_id and ld.id=lb.day_id where lb.user_id=b.user_id and ld.date<d.date and lb.status='complete' and lb.block_key in ('lower_a','lower_b')) as lower_count
+    from blocks b join days d on d.user_id=b.user_id and d.id=b.day_id join programs p on p.user_id=d.user_id and p.id=d.program_id
+    left join week_adjustments wa on wa.user_id=p.user_id and wa.program_id=p.id and wa.week_start=d.date-extract(dow from d.date)::int
+    where b.user_id=${ctx.userId}::uuid and b.id=${id}` as Row[];
   if (!row) throw new Error("Block not found.");
   const plan = parse<BlockOnePlan>(row.plan_json, blockOnePlan);
   const date = textDate(row.date)!;
@@ -580,8 +584,8 @@ async function blockMemoryEvidence(ctx: Context, date: string, blockKey: string,
       select s.*, d.date,
         dense_rank() over(partition by s.exercise_key order by d.date desc,s.block_id desc) as exposure_rank,
         case when s.left_reps is not null or s.right_reps is not null then case when s.left_reps is not null and s.right_reps is not null then least(s.left_reps,s.right_reps) end else s.reps end as result_reps
-      from sets s join blocks b on b.id=s.block_id join days d on d.id=b.day_id
-      where d.date<${date}::date and s.completed_at is not null and s.exercise_key=any(${ctx.sql.array(keys)}::text[])
+      from sets s join blocks b on b.user_id=s.user_id and b.id=s.block_id join days d on d.user_id=b.user_id and d.id=b.day_id
+      where s.user_id=${ctx.userId}::uuid and d.date<${date}::date and s.completed_at is not null and s.exercise_key=any(${ctx.sql.array(keys)}::text[])
     ), records as (
       select h.*, row_number() over(partition by exercise_key,load_mode order by
         (case when load_mode='machine_assistance' then 1 else -1 end)*load_value*(case when load_unit='kg' then 2.2046226218 else 1 end),
@@ -591,21 +595,21 @@ async function blockMemoryEvidence(ctx: Context, date: string, blockKey: string,
       select to_jsonb(h) as payload from history h where exposure_rank=1
       union select to_jsonb(r)-'record_rank' from records r where record_rank=1
     ), latest_block as (
-      select b.*,d.date from blocks b join days d on d.id=b.day_id where b.block_key=${blockKey} and d.date<${date}::date and b.status<>'not_started' order by d.date desc,b.id desc limit 1
+      select b.*,d.date from blocks b join days d on d.user_id=b.user_id and d.id=b.day_id where b.user_id=${ctx.userId}::uuid and b.block_key=${blockKey} and d.date<${date}::date and b.status<>'not_started' order by d.date desc,b.id desc limit 1
     ), baseline as (
       select distinct on (exercise_key) * from history order by exercise_key,date desc,completed_at desc,id desc
     )
     select 'memory'::text as row_kind,payload->>'exercise_key' as group_key,payload from memory
     union all select 'baseline',exercise_key,to_jsonb(baseline) from baseline
     union all select 'previous_block',block_key,to_jsonb(lb) from latest_block lb
-    union all select 'previous_set',lb.block_key,to_jsonb(s) from latest_block lb join sets s on s.block_id=lb.id
-    union all select 'previous_activity',lb.block_key,to_jsonb(a) from latest_block lb join activities a on a.block_id=lb.id
+    union all select 'previous_set',lb.block_key,to_jsonb(s) from latest_block lb join sets s on s.user_id=lb.user_id and s.block_id=lb.id
+    union all select 'previous_activity',lb.block_key,to_jsonb(a) from latest_block lb join activities a on a.user_id=lb.user_id and a.block_id=lb.id
   ` as Array<{ row_kind: string; group_key: string; payload: Row }>;
 }
 
-export async function mutateBlock(id: string, input: BlockMutationInput, options?: ProductionRepositoryOptions): Promise<TodayResponse> {
+export async function mutateBlock(userId: string, id: string, input: BlockMutationInput, options?: ProductionRepositoryOptions): Promise<TodayResponse> {
   if (input.action === "replace" && !input.replacement?.activityType) throw new Error("A replacement activity type is required.");
-  const ctx = context(options);
+  const ctx = context(userId, options);
   let date = "";
   await ctx.root.begin(async (transaction) => {
     const tx = inTransaction(ctx, transaction);
@@ -616,10 +620,10 @@ export async function mutateBlock(id: string, input: BlockMutationInput, options
     date = textDate(old.date)!;
     const status: BlockStatus = input.action === "complete" && !requiredSessionChangesComplete(snapshot, completionSets) ? "partial" : input.action === "start" ? "in_progress" : input.action === "complete" ? "complete" : input.action === "skip" ? "skipped" : input.action === "replace" ? "replaced" : "partial";
     const now = new Date().toISOString();
-    const updated = await query(tx, "mutation")`update blocks set status=${status},note=${input.note ?? old.note},replacement=${input.action === "replace" ? json(input.replacement) : old.replacement == null ? null : json(old.replacement)}::jsonb,started_at=${input.action === "start" ? old.started_at ?? now : old.started_at},completed_at=${terminal.has(status) ? now : null} where id=${id} returning id` as Row[];
+    const updated = await query(tx, "mutation")`update blocks set status=${status},note=${input.note ?? old.note},replacement=${input.action === "replace" ? json(input.replacement) : old.replacement == null ? null : json(old.replacement)}::jsonb,started_at=${input.action === "start" ? old.started_at ?? now : old.started_at},completed_at=${terminal.has(status) ? now : null} where user_id=${ctx.userId}::uuid and id=${id} returning id` as Row[];
     if (updated.length !== 1) throw new Error("Block not found.");
   });
-  return getToday(date, options);
+  return getToday(userId, date, options);
 }
 
 async function freezeBlock(ctx: Context, row: Row): Promise<SessionPrescriptionSnapshot> {
@@ -631,23 +635,23 @@ async function freezeBlock(ctx: Context, row: Row): Promise<SessionPrescriptionS
   const planned = resolved.find((item) => item.block.key === row.block_key)?.block;
   if (!planned) throw new Error("Block is not prescribed for this day.");
   const snapshot = createSessionPrescription(plan, planned);
-  await query(ctx, "mutation")`update blocks set session_prescription_json=${json(snapshot)}::jsonb where id=${row.id}`;
+  await query(ctx, "mutation")`update blocks set session_prescription_json=${json(snapshot)}::jsonb where user_id=${ctx.userId}::uuid and id=${row.id}`;
   return snapshot;
 }
 
-export async function writeSet(input: SetWriteInput, options?: ProductionRepositoryOptions): Promise<SetWriteResponse> {
-  const ctx = context(options);
+export async function writeSet(userId: string, input: SetWriteInput, options?: ProductionRepositoryOptions): Promise<SetWriteResponse> {
+  const ctx = context(userId, options);
   let saved: Row | undefined;
   let prescribedRestSeconds: number | null = null;
   let blockId = "";
   await ctx.root.begin(async (transaction) => {
     const tx = inTransaction(ctx, transaction);
-    const reference = input.id ? (await query(tx, "mutation")`select block_id from sets where id=${input.id}` as Row[])[0] : undefined;
+    const reference = input.id ? (await query(tx, "mutation")`select block_id from sets where user_id=${ctx.userId}::uuid and id=${input.id}` as Row[])[0] : undefined;
     if (input.id && !reference) throw new Error("Set not found.");
     blockId = input.blockId ?? reference?.block_id;
     if (!blockId) throw new Error("New sets require blockId, exerciseKey, setNumber, and loadMode.");
     const blockRow = await materializeBlockForMutation(tx, blockId);
-    const existing = input.id ? (await query(tx, "mutation")`select * from sets where id=${input.id} for update` as Row[])[0] : undefined;
+    const existing = input.id ? (await query(tx, "mutation")`select * from sets where user_id=${ctx.userId}::uuid and id=${input.id} for update` as Row[])[0] : undefined;
     if (input.id && (!existing || existing.block_id !== blockId)) throw new Error("Set not found in this block.");
     const exerciseKey = input.exerciseKey ?? existing?.exercise_key;
     const setNumber = input.setNumber ?? existing?.set_number;
@@ -678,17 +682,17 @@ export async function writeSet(input: SetWriteInput, options?: ProductionReposit
     if ((!input.id || input.completed === true) && ["external_weight", "added_weight", "machine_assistance"].includes(loadMode) && (values.loadValue == null || !values.loadUnit)) throw new Error("Numerical load modes require a load value and unit.");
     if ((!input.id || input.completed === true) && loadMode === "named_band_assistance" && !values.bandLabel?.trim()) throw new Error("Named band assistance requires a nonblank band label.");
     if (input.id) {
-      [saved] = await query(tx, "mutation")`update sets set block_id=${blockId},exercise_key=${exerciseKey},set_number=${setNumber},load_mode=${loadMode},load_value=${values.loadValue},load_unit=${values.loadUnit},band_label=${values.bandLabel},reps=${values.reps},left_reps=${values.leftReps},right_reps=${values.rightReps},rir=${values.rir},rest_seconds=${values.restSeconds},details_json=${values.details}::jsonb,completed_at=${values.completedAt} where id=${input.id} returning *` as Row[];
+      [saved] = await query(tx, "mutation")`update sets set block_id=${blockId},exercise_key=${exerciseKey},set_number=${setNumber},load_mode=${loadMode},load_value=${values.loadValue},load_unit=${values.loadUnit},band_label=${values.bandLabel},reps=${values.reps},left_reps=${values.leftReps},right_reps=${values.rightReps},rir=${values.rir},rest_seconds=${values.restSeconds},details_json=${values.details}::jsonb,completed_at=${values.completedAt} where user_id=${ctx.userId}::uuid and id=${input.id} returning *` as Row[];
     } else {
-      [saved] = await query(tx, "mutation")`insert into sets (block_id,exercise_key,set_number,load_mode,load_value,load_unit,band_label,reps,left_reps,right_reps,rir,rest_seconds,details_json,completed_at) values (${blockId},${exerciseKey},${setNumber},${loadMode},${values.loadValue},${values.loadUnit},${values.bandLabel},${values.reps},${values.leftReps},${values.rightReps},${values.rir},${values.restSeconds},${values.details}::jsonb,${values.completedAt}) on conflict (block_id,exercise_key,set_number) do update set load_mode=excluded.load_mode,load_value=excluded.load_value,load_unit=excluded.load_unit,band_label=excluded.band_label,reps=excluded.reps,left_reps=excluded.left_reps,right_reps=excluded.right_reps,rir=excluded.rir,rest_seconds=excluded.rest_seconds,details_json=excluded.details_json,completed_at=excluded.completed_at returning *` as Row[];
+      [saved] = await query(tx, "mutation")`insert into sets (user_id,block_id,exercise_key,set_number,load_mode,load_value,load_unit,band_label,reps,left_reps,right_reps,rir,rest_seconds,details_json,completed_at) values (${ctx.userId}::uuid,${blockId},${exerciseKey},${setNumber},${loadMode},${values.loadValue},${values.loadUnit},${values.bandLabel},${values.reps},${values.leftReps},${values.rightReps},${values.rir},${values.restSeconds},${values.details}::jsonb,${values.completedAt}) on conflict (user_id,block_id,exercise_key,set_number) do update set load_mode=excluded.load_mode,load_value=excluded.load_value,load_unit=excluded.load_unit,band_label=excluded.band_label,reps=excluded.reps,left_reps=excluded.left_reps,right_reps=excluded.right_reps,rir=excluded.rir,rest_seconds=excluded.rest_seconds,details_json=excluded.details_json,completed_at=excluded.completed_at returning *` as Row[];
     }
     if (!saved) throw new Error("Set could not be saved.");
   });
   return { set: setEntry(saved!), prescribedRestSeconds };
 }
 
-export async function writeActivity(input: ActivityWriteInput, options?: ProductionRepositoryOptions): Promise<ActivityWriteResponse> {
-  const ctx = context(options);
+export async function writeActivity(userId: string, input: ActivityWriteInput, options?: ProductionRepositoryOptions): Promise<ActivityWriteResponse> {
+  const ctx = context(userId, options);
   let saved: Row | undefined;
   await ctx.root.begin(async (transaction) => {
     const tx = inTransaction(ctx, transaction);
@@ -697,20 +701,20 @@ export async function writeActivity(input: ActivityWriteInput, options?: Product
     if (!snapshotActivity(snapshot, input.activityKey, Boolean(input.id))) throw new Error("Activity is not prescribed in this block.");
     const done = input.completed === true || input.status === "complete" ? new Date().toISOString() : input.completed === false ? null : undefined;
     if (input.id) {
-      const [current] = await query(tx, "mutation")`select * from activities where id=${input.id}` as Row[];
+      const [current] = await query(tx, "mutation")`select * from activities where user_id=${ctx.userId}::uuid and id=${input.id}` as Row[];
       if (!current || current.block_id !== input.blockId) throw new Error("Activity not found in this block.");
       if (current.activity_key !== input.activityKey) throw new PrescriptionValidationError("Recorded activity identity cannot be changed.");
-      [saved] = await query(tx, "mutation")`update activities set activity_key=${input.activityKey},status=${input.status},duration_seconds=${input.durationSeconds === undefined ? current.duration_seconds : input.durationSeconds},details_json=${input.details === undefined ? json(current.details_json) : json(input.details)}::jsonb,completed_at=${done === undefined ? current.completed_at : done} where id=${input.id} returning *` as Row[];
+      [saved] = await query(tx, "mutation")`update activities set activity_key=${input.activityKey},status=${input.status},duration_seconds=${input.durationSeconds === undefined ? current.duration_seconds : input.durationSeconds},details_json=${input.details === undefined ? json(current.details_json) : json(input.details)}::jsonb,completed_at=${done === undefined ? current.completed_at : done} where user_id=${ctx.userId}::uuid and id=${input.id} returning *` as Row[];
     } else {
-      [saved] = await query(tx, "mutation")`insert into activities (block_id,activity_key,status,duration_seconds,details_json,completed_at) values (${input.blockId},${input.activityKey},${input.status},${input.durationSeconds ?? null},${json(input.details)}::jsonb,${done ?? null}) on conflict (block_id,activity_key) do update set status=excluded.status,duration_seconds=excluded.duration_seconds,details_json=excluded.details_json,completed_at=excluded.completed_at returning *` as Row[];
+      [saved] = await query(tx, "mutation")`insert into activities (user_id,block_id,activity_key,status,duration_seconds,details_json,completed_at) values (${ctx.userId}::uuid,${input.blockId},${input.activityKey},${input.status},${input.durationSeconds ?? null},${json(input.details)}::jsonb,${done ?? null}) on conflict (user_id,block_id,activity_key) do update set status=excluded.status,duration_seconds=excluded.duration_seconds,details_json=excluded.details_json,completed_at=excluded.completed_at returning *` as Row[];
     }
     if (!saved) throw new Error("Activity could not be saved.");
   });
   return { activity: activityEntry(saved!) };
 }
 
-export async function modifyPrescription(id: string, input: SessionPrescriptionInput, options?: ProductionRepositoryOptions): Promise<SessionPrescriptionResponse> {
-  const ctx = context(options);
+export async function modifyPrescription(userId: string, id: string, input: SessionPrescriptionInput, options?: ProductionRepositoryOptions): Promise<SessionPrescriptionResponse> {
+  const ctx = context(userId, options);
   return ctx.root.begin(async (transaction) => {
     const tx = inTransaction(ctx, transaction);
     const row = await materializeBlockForMutation(tx, id);
@@ -720,14 +724,14 @@ export async function modifyPrescription(id: string, input: SessionPrescriptionI
     const evidence = await currentEvidence(tx, [id]);
     const actual = { sets: evidence.filter((item) => item.row_kind === "set").map((item) => setEntry(item.payload)), activities: evidence.filter((item) => item.row_kind === "activity").map((item) => activityEntry(item.payload)) };
     const next = applySessionOperation(snapshot, input, programExerciseLibrary(parse(row.plan_json, blockOnePlan)), actual);
-    const [saved] = await query(tx, "mutation")`update blocks set session_prescription_json=${json(next)}::jsonb,prescription_revision=prescription_revision+1 where id=${id} and prescription_revision=${input.expectedRevision} returning prescription_revision` as Row[];
+    const [saved] = await query(tx, "mutation")`update blocks set session_prescription_json=${json(next)}::jsonb,prescription_revision=prescription_revision+1 where user_id=${ctx.userId}::uuid and id=${id} and prescription_revision=${input.expectedRevision} returning prescription_revision` as Row[];
     if (!saved) throw new WorkoutConflictError();
     return { prescription: next, prescriptionRevision: Number(saved.prescription_revision) };
   });
 }
 
-export async function getWeekSchedule(weekStart: string, options?: ProductionRepositoryOptions): Promise<WeekScheduleResponse> {
-  const ctx = context(options);
+export async function getWeekSchedule(userId: string, weekStart: string, options?: ProductionRepositoryOptions): Promise<WeekScheduleResponse> {
+  const ctx = context(userId, options);
   const plan = await activePlan(ctx);
   assertProgramWeek(plan, weekStart);
   const [state, blocks] = await Promise.all([readMapping(ctx, plan, weekStart), weekBlockState(ctx, weekStart)]);
@@ -747,7 +751,7 @@ function assertSwapDates(plan: BlockOnePlan, input: Extract<WeekAdjustmentInput,
 async function lockBundleRows(ctx: Context, rows: WeekBlockState[]): Promise<WeekBlockState[]> {
   const ids = rows.map((row) => String(row.id)).sort();
   if (!ids.length) return [];
-  const locked = await query(ctx, "mutation")`select b.*,d.date from blocks b join days d on d.id=b.day_id where b.id=any(${ctx.sql.array(ids)}::text[]) order by b.id for update of b` as Row[];
+  const locked = await query(ctx, "mutation")`select b.*,d.date from blocks b join days d on d.user_id=b.user_id and d.id=b.day_id where b.user_id=${ctx.userId}::uuid and b.id=any(${ctx.sql.array(ids)}::text[]) order by b.id for update of b` as Row[];
   if (locked.length !== ids.length) throw new Error("The week changed while saving.");
   const evidence = await currentEvidence(ctx, ids);
   const setBlocks = new Set(evidence.filter((item) => item.row_kind === "set").map((item) => item.group_key));
@@ -757,7 +761,7 @@ async function lockBundleRows(ctx: Context, rows: WeekBlockState[]): Promise<Wee
 
 async function deleteLockedRows(ctx: Context, rows: WeekBlockState[]): Promise<void> {
   for (const row of rows) {
-    const deleted = await query(ctx, "mutation")`delete from blocks where id=${row.id} returning id` as Row[];
+    const deleted = await query(ctx, "mutation")`delete from blocks where user_id=${ctx.userId}::uuid and id=${row.id} returning id` as Row[];
     if (deleted.length !== 1) throw new Error("The week changed while saving.");
   }
 }
@@ -765,15 +769,15 @@ async function deleteLockedRows(ctx: Context, rows: WeekBlockState[]): Promise<v
 async function lockDayWorkoutEdits(ctx: Context, planId: string, dates: [string, string]): Promise<void> {
   for (const date of dates) {
     await query(ctx, "mutation")`
-      insert into days (id,date,program_id)
-      values (${`day_${date}`},${date}::date,${planId})
-      on conflict (date) do nothing
+      insert into days (user_id,id,date,program_id)
+      values (${ctx.userId}::uuid,${`day_${date}`},${date}::date,${planId})
+      on conflict (user_id,date) do nothing
     `;
   }
   const locked = await query(ctx, "mutation")`
     select date,workout_prescription_json
     from days
-    where date=any(${ctx.sql.array(dates)}::date[])
+    where user_id=${ctx.userId}::uuid and date=any(${ctx.sql.array(dates)}::date[])
     order by date
     for update
   ` as Row[];
@@ -783,8 +787,8 @@ async function lockDayWorkoutEdits(ctx: Context, planId: string, dates: [string,
   }
 }
 
-export async function adjustWeek(input: WeekAdjustmentInput, options?: ProductionRepositoryOptions): Promise<WeekAdjustmentResponse> {
-  const ctx = context(options);
+export async function adjustWeek(userId: string, input: WeekAdjustmentInput, options?: ProductionRepositoryOptions): Promise<WeekAdjustmentResponse> {
+  const ctx = context(userId, options);
   const plan = await activePlan(ctx);
   const today = chicagoDate();
   assertProgramWeek(plan, input.weekStart);
@@ -792,8 +796,8 @@ export async function adjustWeek(input: WeekAdjustmentInput, options?: Productio
 
   await ctx.root.begin(async (transaction) => {
     const tx = inTransaction(ctx, transaction);
-    await query(tx, "mutation")`insert into week_adjustments (program_id,week_start,mapping_json,revision,updated_at) values (${plan.id},${input.weekStart}::date,'{}'::jsonb,0,now()) on conflict do nothing`;
-    const [week] = await query(tx, "week-state")`select mapping_json,previous_mapping_json,revision from week_adjustments where program_id=${plan.id} and week_start=${input.weekStart}::date for update` as Row[];
+    await query(tx, "mutation")`insert into week_adjustments (user_id,program_id,week_start,mapping_json,revision,updated_at) values (${ctx.userId}::uuid,${plan.id},${input.weekStart}::date,'{}'::jsonb,0,now()) on conflict do nothing`;
+    const [week] = await query(tx, "week-state")`select mapping_json,previous_mapping_json,revision from week_adjustments where user_id=${ctx.userId}::uuid and program_id=${plan.id} and week_start=${input.weekStart}::date for update` as Row[];
     const state = weekStateFromRow(week, input.weekStart);
     if (state.revision !== input.expectedRevision) throw new StaleWeekError();
 
@@ -834,17 +838,17 @@ export async function adjustWeek(input: WeekAdjustmentInput, options?: Productio
     }
 
     await deleteLockedRows(tx, locked);
-    const updated = await query(tx, "mutation")`update week_adjustments set mapping_json=${json(next)}::jsonb,previous_mapping_json=${previous ? json(previous) : null}::jsonb,revision=revision+1,updated_at=now() where program_id=${plan.id} and week_start=${input.weekStart}::date and revision=${state.revision} returning revision` as Row[];
+    const updated = await query(tx, "mutation")`update week_adjustments set mapping_json=${json(next)}::jsonb,previous_mapping_json=${previous ? json(previous) : null}::jsonb,revision=revision+1,updated_at=now() where user_id=${ctx.userId}::uuid and program_id=${plan.id} and week_start=${input.weekStart}::date and revision=${state.revision} returning revision` as Row[];
     if (updated.length !== 1) throw new StaleWeekError();
     for (const date of changedDates) await reconcileDay(tx, plan, date, next);
   });
 
   if (!changedDates) throw new Error("Week adjustment failed.");
-  return { schedule: await getWeekSchedule(input.weekStart, options), changedDates };
+  return { schedule: await getWeekSchedule(userId, input.weekStart, options), changedDates };
 }
 
-export async function getHistory(options: { limit?: number; offset?: number; date?: string } = {}, repository?: ProductionRepositoryOptions): Promise<HistoryResponse> {
-  const ctx = context(repository);
+export async function getHistory(userId: string, options: { limit?: number; offset?: number; date?: string } = {}, repository?: ProductionRepositoryOptions): Promise<HistoryResponse> {
+  const ctx = context(userId, repository);
   if (options.date) {
     assertIsoDate(options.date);
     const projection = await readBulkProjection(ctx, [options.date]);
@@ -853,7 +857,7 @@ export async function getHistory(options: { limit?: number; offset?: number; dat
   }
   const limit = Math.min(Math.max(options.limit ?? 30, 1), 100);
   const offset = Math.max(options.offset ?? 0, 0);
-  const rows = await query(ctx, "history")`select d.date from days d where d.note is not null or exists(select 1 from blocks b where b.day_id=d.id and (b.status <> 'not_started' or b.started_at is not null or b.completed_at is not null or b.replacement is not null or b.note is not null or exists(select 1 from sets s where s.block_id=b.id) or exists(select 1 from activities a where a.block_id=b.id))) order by d.date desc offset ${offset} limit ${limit + 1}` as Row[];
+  const rows = await query(ctx, "history")`select d.date from days d where d.user_id=${ctx.userId}::uuid and (d.note is not null or exists(select 1 from blocks b where b.user_id=d.user_id and b.day_id=d.id and (b.status <> 'not_started' or b.started_at is not null or b.completed_at is not null or b.replacement is not null or b.note is not null or exists(select 1 from sets s where s.user_id=b.user_id and s.block_id=b.id) or exists(select 1 from activities a where a.user_id=b.user_id and a.block_id=b.id)))) order by d.date desc offset ${offset} limit ${limit + 1}` as Row[];
   const dates = rows.slice(0, limit).map((row) => textDate(row.date)!).filter(Boolean);
   if (!dates.length) return { days: [], nextOffset: null };
   const projection = await readBulkProjection(ctx, dates);
@@ -863,12 +867,12 @@ export async function getHistory(options: { limit?: number; offset?: number; dat
   };
 }
 
-export async function getWeeklyReport(from: string, to: string, repository?: ProductionRepositoryOptions): Promise<WeeklyReportResponse> {
+export async function getWeeklyReport(userId: string, from: string, to: string, repository?: ProductionRepositoryOptions): Promise<WeeklyReportResponse> {
   assertIsoDate(from);
   assertIsoDate(to);
   const count = calendarDaysBetween(from, to);
   if (count < 0 || count > 13) throw new Error("Weekly report range must be 1 to 14 days.");
-  const ctx = context(repository);
+  const ctx = context(userId, repository);
   const requestedDates = Array.from({ length: count + 1 }, (_, index) => addCalendarDays(from, index));
   const projection = await readBulkProjection(ctx, requestedDates);
   const plan = projection.plan ?? projectionPlanForDate(projection, requestedDates.find((date) => projection.days.has(date)) ?? from);
@@ -897,20 +901,20 @@ export async function getWeeklyReport(from: string, to: string, repository?: Pro
   return { range: { from, to }, program: programSummary(sessions[0] ? projectionPlanForDate(projection, sessions[0].date) : plan, sessions[0]?.date ?? (to < plan.startsOn ? plan.startsOn : to)), requiredSummary, sessions, missingCalibrationFields, symptomNotes };
 }
 
-export async function getProgram(options?: ProductionRepositoryOptions) {
-  const program = await activePlan(context(options));
+export async function getProgram(userId: string, options?: ProductionRepositoryOptions) {
+  const program = await activePlan(context(userId, options));
   return { program, lowerVariants: (["lower_a", "lower_b"] as const).map((key) => dayBlocks("Sunday", key, program).find((block) => block.key === key)!) };
 }
 
-export async function getExport(options?: ProductionRepositoryOptions) {
-  const ctx = context(options);
+export async function getExport(userId: string, options?: ProductionRepositoryOptions) {
+  const ctx = context(userId, options);
   const [programRows, dayRows, blockRows, setRows, activityRows, adjustmentRows] = await Promise.all([
-    query(ctx, "export")`select * from programs`,
-    query(ctx, "export")`select * from days order by date`,
-    query(ctx, "export")`select * from blocks`,
-    query(ctx, "export")`select * from sets order by id`,
-    query(ctx, "export")`select * from activities order by id`,
-    query(ctx, "export")`select * from week_adjustments order by week_start`,
+    query(ctx, "export")`select * from programs where user_id=${ctx.userId}::uuid`,
+    query(ctx, "export")`select * from days where user_id=${ctx.userId}::uuid order by date`,
+    query(ctx, "export")`select * from blocks where user_id=${ctx.userId}::uuid`,
+    query(ctx, "export")`select * from sets where user_id=${ctx.userId}::uuid order by id`,
+    query(ctx, "export")`select * from activities where user_id=${ctx.userId}::uuid order by id`,
+    query(ctx, "export")`select * from week_adjustments where user_id=${ctx.userId}::uuid order by week_start`,
   ]) as Row[][];
   const dayById = new Map(dayRows.map((day) => [String(day.id), day]));
   const blocksByDay = new Map<string, Row[]>();

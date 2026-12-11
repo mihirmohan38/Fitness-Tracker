@@ -37,6 +37,12 @@ const BAD_REQUEST_PATTERNS = [
   /undo is no longer available/i,
 ];
 
+// Matched by name and code rather than instanceof: current-user imports the
+// repository, which imports this module, so importing the classes here would be circular.
+function isAuthError(error: unknown, code: "UNAUTHENTICATED" | "NOT_INVITED"): error is Error {
+  return error instanceof Error && (error.name === "UnauthenticatedError" || error.name === "NotInvitedError") && errorCode(error) === code;
+}
+
 function errorCode(error: Error) {
   const code = (error as Error & { code?: unknown }).code;
   return typeof code === "string" ? code : "";
@@ -48,13 +54,15 @@ function operationalStatus(error: Error): { status: number; code: string; messag
   if (/timeout|timed out|ETIMEDOUT/i.test(detail)) {
     return { status: 504, code: "DATABASE_TIMEOUT", message: "The database timed out. Try again." };
   }
-  if (/ECONNREFUSED|ECONNRESET|ENETUNREACH|EHOSTUNREACH|57P0[123]|connection (?:closed|ended|refused)|DATABASE_URL is required|No active training program/i.test(detail)) {
+  if (/ECONNREFUSED|ECONNRESET|ENETUNREACH|EHOSTUNREACH|57P0[123]|connection (?:closed|ended|refused)|DATABASE_URL is (?:required|missing)|No active training program/i.test(detail)) {
     return { status: 503, code: "SERVICE_UNAVAILABLE", message: "The service is temporarily unavailable. Try again." };
   }
   return null;
 }
 
 export function apiError(error: unknown): NextResponse {
+  if (isAuthError(error, "UNAUTHENTICATED")) return NextResponse.json({ error: { code: "UNAUTHENTICATED", message: error.message } }, { status: 401 });
+  if (isAuthError(error, "NOT_INVITED")) return NextResponse.json({ error: { code: "NOT_INVITED", message: error.message } }, { status: 403 });
   if (error instanceof WorkoutConflictError) return NextResponse.json({ error: { code: error.code, message: error.message, ...(error.slotId ? { slotId: error.slotId } : {}) } }, { status: 409 });
   if (error instanceof PrescriptionValidationError) return NextResponse.json({ error: { code: "INVALID_PRESCRIPTION", message: error.message } }, { status: 400 });
   if (error instanceof DayWorkoutValidationError) return NextResponse.json({ error: { code: error.code, message: error.message } }, { status: 400 });

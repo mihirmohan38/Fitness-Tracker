@@ -14,7 +14,7 @@ import {
   type ProductionQueryLabel,
 } from "@/lib/server/production-data";
 
-import { hasPostgresTestDatabase, withIsolatedPostgres } from "./postgres-test-database";
+import { TEST_USER_ID, hasPostgresTestDatabase, withIsolatedPostgres } from "./postgres-test-database";
 
 const writeLabels = new Set<ProductionQueryLabel>([
   "program-seed",
@@ -29,7 +29,7 @@ async function seedProgram(sql: Sql): Promise<void> {
       ${blockOnePlan.id},${blockOnePlan.name},${blockOnePlan.version},
       ${blockOnePlan.startsOn},${JSON.stringify(blockOnePlan)}::jsonb,true
     )
-    on conflict (id) do nothing
+    on conflict (user_id,id) do nothing
   `;
 }
 
@@ -75,10 +75,10 @@ async function recordDays(sql: Sql, count: number): Promise<string[]> {
   const dates: string[] = [];
   for (let index = 0; index < count; index += 1) {
     const date = new Date(Date.UTC(2026, 8, 6 + index)).toISOString().slice(0, 10);
-    const today = await getToday(date, { sql });
+    const today = await getToday(TEST_USER_ID, date, { sql });
     const block = [today.mainBlock, ...today.laterBlocks, ...today.optionalBlocks, ...today.completedBlocks].find(Boolean);
     assert.ok(block);
-    await mutateBlock(block.id, { action: "skip" }, { sql });
+    await mutateBlock(TEST_USER_ID, block.id, { action: "skip" }, { sql });
     dates.push(date);
   }
   return dates;
@@ -111,12 +111,12 @@ test("History query count is independent of page size and reads never mutate", {
 
     const oneLabels: ProductionQueryLabel[] = [];
     const oneStatements: string[] = [];
-    const one = await getHistory({ limit: 1, offset: 0 }, { sql: trackedSql(sql, oneStatements), onQuery: (label) => oneLabels.push(label) });
+    const one = await getHistory(TEST_USER_ID, { limit: 1, offset: 0 }, { sql: trackedSql(sql, oneStatements), onQuery: (label) => oneLabels.push(label) });
     assert.equal(one.days.length, 1);
 
     const twentyLabels: ProductionQueryLabel[] = [];
     const twentyStatements: string[] = [];
-    const twenty = await getHistory({ limit: 20, offset: 0 }, { sql: trackedSql(sql, twentyStatements), onQuery: (label) => twentyLabels.push(label) });
+    const twenty = await getHistory(TEST_USER_ID, { limit: 20, offset: 0 }, { sql: trackedSql(sql, twentyStatements), onQuery: (label) => twentyLabels.push(label) });
     assert.equal(twenty.days.length, 20);
     assert.equal(twenty.nextOffset, null);
     const currentMonday = twenty.days.find((day) => day.date === "2026-09-14")!;
@@ -133,7 +133,7 @@ test("History query count is independent of page size and reads never mutate", {
 
     const detailLabels: ProductionQueryLabel[] = [];
     const detailStatements: string[] = [];
-    const detail = await getHistory({ date: twenty.days[0]!.date }, { sql: trackedSql(sql, detailStatements), onQuery: (label) => detailLabels.push(label) });
+    const detail = await getHistory(TEST_USER_ID, { date: twenty.days[0]!.date }, { sql: trackedSql(sql, detailStatements), onQuery: (label) => detailLabels.push(label) });
     assert.equal(detail.days.length, 1);
     assert.equal(detailLabels.length, 3);
     assertReadOnly(detailLabels, detailStatements);
@@ -141,7 +141,7 @@ test("History query count is independent of page size and reads never mutate", {
 
     const absentLabels: ProductionQueryLabel[] = [];
     const absentStatements: string[] = [];
-    const absent = await getHistory({ date: "2026-10-17" }, { sql: trackedSql(sql, absentStatements), onQuery: (label) => absentLabels.push(label) });
+    const absent = await getHistory(TEST_USER_ID, { date: "2026-10-17" }, { sql: trackedSql(sql, absentStatements), onQuery: (label) => absentLabels.push(label) });
     assert.deepEqual(absent, { days: [], nextOffset: null });
     assert.deepEqual(absentLabels, ["bulk-state"]);
     assertReadOnly(absentLabels, absentStatements);
@@ -158,13 +158,13 @@ test("Weekly Review uses three reads for one or fourteen virtual days and create
 
     const oneLabels: ProductionQueryLabel[] = [];
     const oneStatements: string[] = [];
-    const one = await getWeeklyReport("2026-09-06", "2026-09-06", { sql: trackedSql(sql, oneStatements), onQuery: (label) => oneLabels.push(label) });
+    const one = await getWeeklyReport(TEST_USER_ID, "2026-09-06", "2026-09-06", { sql: trackedSql(sql, oneStatements), onQuery: (label) => oneLabels.push(label) });
     assert.equal(one.sessions.length, 1);
     assert.ok(one.sessions[0]!.blocks.length > 0);
 
     const fourteenLabels: ProductionQueryLabel[] = [];
     const fourteenStatements: string[] = [];
-    const fourteen = await getWeeklyReport("2026-09-06", "2026-09-19", { sql: trackedSql(sql, fourteenStatements), onQuery: (label) => fourteenLabels.push(label) });
+    const fourteen = await getWeeklyReport(TEST_USER_ID, "2026-09-06", "2026-09-19", { sql: trackedSql(sql, fourteenStatements), onQuery: (label) => fourteenLabels.push(label) });
     assert.equal(fourteen.sessions.length, 14);
     assert.ok(fourteen.sessions.every((session) => session.blocks.length > 0));
     assert.equal(oneLabels.length, 3);
@@ -195,7 +195,7 @@ test("Weekly Review preserves adjusted-week provenance in the bulk projection", 
     const labels: ProductionQueryLabel[] = [];
     const statements: string[] = [];
 
-    const report = await getWeeklyReport("2026-09-13", "2026-09-19", { sql: trackedSql(sql, statements), onQuery: (label) => labels.push(label) });
+    const report = await getWeeklyReport(TEST_USER_ID, "2026-09-13", "2026-09-19", { sql: trackedSql(sql, statements), onQuery: (label) => labels.push(label) });
     const mondayRecovery = report.sessions.find((day) => day.date === "2026-09-14")!.blocks.find((block) => block.blockKey === "recovery")!;
     const wednesdayUpper = report.sessions.find((day) => day.date === "2026-09-16")!.blocks.find((block) => block.blockKey === "upper_a")!;
     assert.equal(mondayRecovery.schedule.plannedDate, "2026-09-16");
@@ -216,7 +216,7 @@ test("Export stays at six reads as stored history grows and does not mutate", {
     const emptyLabels: ProductionQueryLabel[] = [];
     const emptyStatements: string[] = [];
     const emptyBefore = await databaseSnapshot(sql);
-    const empty = await getExport({ sql: trackedSql(sql, emptyStatements), onQuery: (label) => emptyLabels.push(label) });
+    const empty = await getExport(TEST_USER_ID, { sql: trackedSql(sql, emptyStatements), onQuery: (label) => emptyLabels.push(label) });
     assert.equal(empty.days.length, 0);
     assert.equal(emptyLabels.length, 6);
     assertReadOnly(emptyLabels, emptyStatements);
@@ -226,7 +226,7 @@ test("Export stays at six reads as stored history grows and does not mutate", {
     const populatedBefore = await databaseSnapshot(sql);
     const populatedLabels: ProductionQueryLabel[] = [];
     const populatedStatements: string[] = [];
-    const populated = await getExport({ sql: trackedSql(sql, populatedStatements), onQuery: (label) => populatedLabels.push(label) });
+    const populated = await getExport(TEST_USER_ID, { sql: trackedSql(sql, populatedStatements), onQuery: (label) => populatedLabels.push(label) });
     assert.equal(populated.days.length, 20);
     assert.equal(populatedLabels.length, emptyLabels.length);
     assertReadOnly(populatedLabels, populatedStatements);

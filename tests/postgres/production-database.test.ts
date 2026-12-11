@@ -5,7 +5,7 @@ import { blockOnePlan } from "@/data/block-1";
 import { getTodayWithSql } from "@/lib/server/production-data";
 import { createProductionDatabase } from "@/lib/server/production-database";
 
-import { hasPostgresTestDatabase, withIsolatedPostgres } from "./postgres-test-database";
+import { TEST_USER_ID, hasPostgresTestDatabase, withIsolatedPostgres } from "./postgres-test-database";
 
 test("pg adapter preserves repository query and transaction behavior", {
   skip: !hasPostgresTestDatabase(),
@@ -20,7 +20,7 @@ test("pg adapter preserves repository query and transaction behavior", {
           ${blockOnePlan.startsOn},${JSON.stringify(blockOnePlan)}::jsonb,true
         )
       `;
-      const today = await getTodayWithSql("2026-09-07", sql);
+      const today = await getTodayWithSql(TEST_USER_ID, "2026-09-07", sql);
 
       assert.equal(today.date, "2026-09-07");
       assert.equal(today.mainBlock?.blockKey, "upper_a");

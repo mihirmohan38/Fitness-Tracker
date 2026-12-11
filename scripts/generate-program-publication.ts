@@ -2,6 +2,7 @@ import { writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { blockOnePlan } from "@/data/block-1";
+import { FIRST_PROFILE_ID } from "@/lib/server/runtime-mode";
 
 function sqlLiteral(value: string): string {
   return `'${value.replaceAll("'", "''")}'`;
@@ -15,10 +16,12 @@ if (planJson.includes("$plan$")) throw new Error("Program JSON contains the SQL 
 
 const migration = `-- Generated from src/data/block-1.ts by scripts/generate-program-publication.ts.
 -- Do not hand-edit the embedded plan JSON; regenerate this file instead.
+-- Publishes into the first-owner profile only; other profiles are untouched.
 begin;
 
 do $migration$
 declare
+  target_user constant uuid := ${sqlLiteral(FIRST_PROFILE_ID)}::uuid;
   target_id constant text := ${sqlLiteral(blockOnePlan.id)};
   target_name constant text := ${sqlLiteral(blockOnePlan.name)};
   target_version constant text := ${sqlLiteral(blockOnePlan.version)};
@@ -28,13 +31,14 @@ declare
   pinned_variant text;
   stored_day record;
 begin
-  insert into public.programs (id, name, version, starts_on, plan_json, active)
-  values (target_id, target_name, target_version, target_starts_on, target_plan, false)
-  on conflict (id) do nothing;
+  insert into public.programs (user_id, id, name, version, starts_on, plan_json, active)
+  values (target_user, target_id, target_name, target_version, target_starts_on, target_plan, false)
+  on conflict (user_id, id) do nothing;
 
   if not exists (
     select 1 from public.programs
-    where id = target_id
+    where user_id = target_user
+      and id = target_id
       and name = target_name
       and version = target_version
       and starts_on = target_starts_on
@@ -52,8 +56,9 @@ begin
     end if;
 
     insert into public.week_adjustments (
-      program_id, week_start, mapping_json, previous_mapping_json, revision, updated_at
+      user_id, program_id, week_start, mapping_json, previous_mapping_json, revision, updated_at
     ) values (
+      target_user,
       target_id,
       pinned_date,
       jsonb_build_object(
@@ -64,7 +69,7 @@ begin
       0,
       now()
     )
-    on conflict (program_id, week_start) do nothing;
+    on conflict (user_id, program_id, week_start) do nothing;
 
     select d.id, d.program_id,
       (d.note is not null
@@ -72,7 +77,7 @@ begin
         or d.workout_prescription_revision <> 0
         or exists (
           select 1 from public.blocks b
-          where b.day_id = d.id and (
+          where b.user_id = d.user_id and b.day_id = d.id and (
             b.status <> 'not_started'
             or b.replacement is not null
             or b.started_at is not null
@@ -80,26 +85,27 @@ begin
             or b.note is not null
             or b.session_prescription_json is not null
             or b.prescription_revision <> 0
-            or exists (select 1 from public.sets s where s.block_id = b.id)
-            or exists (select 1 from public.activities a where a.block_id = b.id)
+            or exists (select 1 from public.sets s where s.user_id = b.user_id and s.block_id = b.id)
+            or exists (select 1 from public.activities a where a.user_id = b.user_id and a.block_id = b.id)
           )
         )) as non_pristine
     into stored_day
     from public.days d
-    where d.date = pinned_date
+    where d.user_id = target_user and d.date = pinned_date
     for update;
 
     if found and stored_day.program_id <> target_id then
       if stored_day.non_pristine then
         raise exception 'Pinned lower session % already has training evidence and cannot be rebound.', pinned_date;
       end if;
-      delete from public.blocks where day_id = stored_day.id;
-      update public.days set program_id = target_id where id = stored_day.id;
+      delete from public.blocks where user_id = target_user and day_id = stored_day.id;
+      update public.days set program_id = target_id where user_id = target_user and id = stored_day.id;
     end if;
   end loop;
 
-  update public.programs set active = (id = target_id);
-  if (select count(*) from public.programs where active) <> 1 then
+  update public.programs set active = false where user_id = target_user and active and id <> target_id;
+  update public.programs set active = true where user_id = target_user and id = target_id and not active;
+  if (select count(*) from public.programs where user_id = target_user and active) <> 1 then
     raise exception 'Program publication did not leave exactly one active program.';
   end if;
 end

@@ -16,7 +16,7 @@ import {
   type ProductionQueryLabel,
 } from "@/lib/server/production-data";
 
-import { hasPostgresTestDatabase, withIsolatedPostgres } from "./postgres-test-database";
+import { TEST_USER_ID, hasPostgresTestDatabase, withIsolatedPostgres } from "./postgres-test-database";
 
 const options = { skip: !hasPostgresTestDatabase() };
 const originalTestToday = process.env.TRAINING_LOG_TEST_TODAY;
@@ -82,11 +82,11 @@ test("Postgres adds and removes an untouched workout on a recovery day", options
   await withIsolatedPostgres(async ({ sql }) => {
     await seed(sql);
     const date = "2026-09-16";
-    const before = await getToday(date, { sql });
+    const before = await getToday(TEST_USER_ID, date, { sql });
     assert.equal(before.mainBlock?.blockKey, "recovery");
     assert.ok(before.workoutLibrary.some((workout) => workout.key === "upper_a"));
 
-    const added = await mutateDayWorkouts(date, {
+    const added = await mutateDayWorkouts(TEST_USER_ID, date, {
       expectedRevision: 0,
       operation: { type: "add", workoutKey: "upper_a" },
     }, { sql });
@@ -98,7 +98,7 @@ test("Postgres adds and removes an untouched workout on a recovery day", options
     assert.equal(added.dayWorkoutRevision, 1);
     assert.equal((await sql`select count(*)::int as count from blocks where id=${extra.id}`)[0].count, 1);
 
-    const removed = await mutateDayWorkouts(date, {
+    const removed = await mutateDayWorkouts(TEST_USER_ID, date, {
       expectedRevision: 1,
       operation: { type: "remove_added", slotId: extra.daySlotId },
     }, { sql });
@@ -113,23 +113,23 @@ test("Postgres locks week swaps while a one-day workout edit is active", options
   await withIsolatedPostgres(async ({ sql }) => {
     await seed(sql);
     const date = "2026-09-09";
-    const edited = await mutateDayWorkouts(date, {
+    const edited = await mutateDayWorkouts(TEST_USER_ID, date, {
       expectedRevision: 0,
       operation: { type: "add", workoutKey: "upper_a" },
     }, { sql });
     const added = edited.optionalBlocks.find((block) => block.blockKey === "upper_a")!;
-    const schedule = await getWeekSchedule("2026-09-06", { sql });
+    const schedule = await getWeekSchedule(TEST_USER_ID, "2026-09-06", { sql });
     assert.equal(schedule.days.find((day) => day.date === date)?.unavailableReason, "day_edited");
     await assert.rejects(
-      adjustWeek({ action: "swap", weekStart: "2026-09-06", fromDate: date, toDate: "2026-09-10", expectedRevision: 0 }, { sql }),
+      adjustWeek(TEST_USER_ID, { action: "swap", weekStart: "2026-09-06", fromDate: date, toDate: "2026-09-10", expectedRevision: 0 }, { sql }),
       /one-day workout edit/,
     );
 
-    await mutateDayWorkouts(date, {
+    await mutateDayWorkouts(TEST_USER_ID, date, {
       expectedRevision: 1,
       operation: { type: "remove_added", slotId: added.daySlotId },
     }, { sql });
-    assert.equal((await getWeekSchedule("2026-09-06", { sql })).days.find((day) => day.date === date)?.canSwap, true);
+    assert.equal((await getWeekSchedule(TEST_USER_ID, "2026-09-06", { sql })).days.find((day) => day.date === date)?.canSwap, true);
   });
 });
 
@@ -137,11 +137,11 @@ test("Postgres replaces and restores required work with provenance and stale-wri
   await withIsolatedPostgres(async ({ sql }) => {
     await seed(sql);
     const date = "2026-09-14";
-    const before = await getToday(date, { sql });
+    const before = await getToday(TEST_USER_ID, date, { sql });
     assert.equal(before.mainBlock?.blockKey, "upper_a");
     const requiredTotal = before.progress.requiredTotal;
 
-    const replaced = await mutateDayWorkouts(date, {
+    const replaced = await mutateDayWorkouts(TEST_USER_ID, date, {
       expectedRevision: 0,
       operation: { type: "replace", slotId: "upper_a", workoutKey: "upper_b" },
     }, { sql });
@@ -149,13 +149,13 @@ test("Postgres replaces and restores required work with provenance and stale-wri
     assert.equal(replaced.mainBlock?.daySlotId, "upper_a");
     assert.deepEqual(replaced.mainBlock?.dayProvenance.kind, "replacement");
     assert.equal(replaced.progress.requiredTotal, requiredTotal);
-    const exported = await getExport({ sql });
+    const exported = await getExport(TEST_USER_ID, { sql });
     const exportedDay = exported.days.find((item) => item.date === date)!;
     assert.equal(exportedDay.workoutPrescription?.slots.find((slot) => slot.slotId === "upper_a")?.provenance.kind, "replacement");
     const persisted = await dayState(sql, date);
 
     await assert.rejects(
-      mutateDayWorkouts(date, {
+      mutateDayWorkouts(TEST_USER_ID, date, {
         expectedRevision: 0,
         operation: { type: "restore", slotId: "upper_a" },
       }, { sql }),
@@ -163,7 +163,7 @@ test("Postgres replaces and restores required work with provenance and stale-wri
     );
     assert.equal(await dayState(sql, date), persisted);
 
-    const restored = await mutateDayWorkouts(date, {
+    const restored = await mutateDayWorkouts(TEST_USER_ID, date, {
       expectedRevision: 1,
       operation: { type: "restore", slotId: "upper_a" },
     }, { sql });
@@ -177,17 +177,17 @@ test("Postgres locks day workout identity after a frozen session exists", option
   await withIsolatedPostgres(async ({ sql }) => {
     await seed(sql);
     const date = "2026-09-16";
-    const added = await mutateDayWorkouts(date, {
+    const added = await mutateDayWorkouts(TEST_USER_ID, date, {
       expectedRevision: 0,
       operation: { type: "add", workoutKey: "upper_a" },
     }, { sql });
     const extra = added.optionalBlocks.find((block) => block.blockKey === "upper_a");
     assert.ok(extra);
-    await mutateBlock(extra.id, { action: "start" }, { sql });
+    await mutateBlock(TEST_USER_ID, extra.id, { action: "start" }, { sql });
     const before = await dayState(sql, date);
 
     await assert.rejects(
-      mutateDayWorkouts(date, {
+      mutateDayWorkouts(TEST_USER_ID, date, {
         expectedRevision: 1,
         operation: { type: "remove_added", slotId: extra.daySlotId },
       }, { sql }),
@@ -201,7 +201,7 @@ test("Today and block detail remain three read-only queries with a day override"
   await withIsolatedPostgres(async ({ sql }) => {
     await seed(sql);
     const date = "2026-09-14";
-    const replaced = await mutateDayWorkouts(date, {
+    const replaced = await mutateDayWorkouts(TEST_USER_ID, date, {
       expectedRevision: 0,
       operation: { type: "replace", slotId: "upper_a", workoutKey: "upper_b" },
     }, { sql });
@@ -210,7 +210,7 @@ test("Today and block detail remain three read-only queries with a day override"
 
     const todayStatements: string[] = [];
     const todayLabels: ProductionQueryLabel[] = [];
-    const today = await getToday(date, {
+    const today = await getToday(TEST_USER_ID, date, {
       sql: tracked(sql, todayStatements),
       onQuery: (label) => todayLabels.push(label),
     });
@@ -220,7 +220,7 @@ test("Today and block detail remain three read-only queries with a day override"
 
     const blockStatements: string[] = [];
     const blockLabels: ProductionQueryLabel[] = [];
-    const detail = await getBlock(blockId, {
+    const detail = await getBlock(TEST_USER_ID, blockId, {
       sql: tracked(sql, blockStatements),
       onQuery: (label) => blockLabels.push(label),
     });
