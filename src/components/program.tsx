@@ -19,11 +19,13 @@ function rotationNotice(rotation: ProgramRotation): string {
   return `${listed} take turns. The plan moves to the next one only after a completed session; a missed session does not advance it.`;
 }
 
-export function Program({ canSignOut = false }: { canSignOut?: boolean }) {
+/** `today` comes from the server, in the profile's time zone. */
+export function Program({ canSignOut = false, today }: { canSignOut?: boolean; today?: string }) {
   const { data, error, errorCode, reload } = useResource<{ program: BlockOnePlan; lowerVariants?: PlanBlock[]; rotations?: ProgramRotation[] }>("/api/program");
   const plan = data?.program;
-  const currentDay = new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", weekday: "long" }).format(new Date()).toLowerCase();
-  const week = plan ? Math.floor((Date.parse(chicagoDate()) - Date.parse(plan.startsOn)) / 604800000) + 1 : 1;
+  const date = today ?? chicagoDate();
+  const currentDay = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "long" }).format(new Date(`${date}T12:00:00Z`)).toLowerCase();
+  const week = plan ? Math.floor((Date.parse(date) - Date.parse(plan.startsOn)) / 604800000) + 1 : 1;
   const rotations = data?.rotations ?? [];
   const rotationFor = (day: string) => rotations.find((rotation) => rotation.day === day);
   // A rotation day lists every variant, then the day's other workouts.

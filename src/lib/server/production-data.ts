@@ -13,7 +13,7 @@ import { applySessionOperation, createSessionPrescription, parseSessionPrescript
 import { assembleExerciseMemory } from "./exercise-memory";
 import type { SessionPrescriptionInput, SessionPrescriptionResponse, SessionPrescriptionSnapshot } from "@/lib/contracts";
 import { allMovableKeys, planRotations, preserveLowerIdentity, rotationForDay, rotationKeys, rotationVariantBefore, type RotationCompletion } from "@/lib/week-schedule";
-import { addCalendarDays, assertIsoDate, assertProgramWeek, bundleBlocks, calendarDayName, calendarDaysBetween, chicagoDate, compactMapping, dateBoundBlocks, expandedMapping, mappingChangedDates, movableDates, originForDate, parseWeekMapping, pinnedLowerVariant, resolvedBlocksForDate, weekStartForDate, type BundleOrigin, type ResolvedPlanBlock, type WeekMapping } from "@/lib/week-schedule";
+import { addCalendarDays, assertIsoDate, assertProgramWeek, bundleBlocks, calendarDayName, calendarDaysBetween, compactMapping, dateBoundBlocks, expandedMapping, mappingChangedDates, movableDates, originForDate, parseWeekMapping, pinnedLowerVariant, planToday, resolvedBlocksForDate, weekStartForDate, type BundleOrigin, type ResolvedPlanBlock, type WeekMapping } from "@/lib/week-schedule";
 
 type Row = Record<string, any>;
 type QuerySql = ProductionQuerySql;
@@ -435,7 +435,7 @@ export async function getToday(userId: string, date: string, options?: Productio
     String(projection.days.get(date)?.id ?? `day_${date}`),
     plan,
     session.blocks,
-    assembleWeekSchedule(plan, weekStart, state, chicagoDate(), weekRows, (originDate) => rotationVariantBefore(plan, originDate, projection.completions)),
+    assembleWeekSchedule(plan, weekStart, state, planToday(plan), weekRows, (originDate) => rotationVariantBefore(plan, originDate, projection.completions)),
     projection.days.get(date),
   );
 }
@@ -443,7 +443,6 @@ export function getTodayWithSql(userId:string,date:string,sql:Sql | ProductionRo
 
 export async function mutateDayWorkouts(userId: string, date: string, input: DayWorkoutMutationInput, options?: ProductionRepositoryOptions): Promise<TodayResponse> {
   assertIsoDate(date);
-  if (date < chicagoDate()) throw new Error("Past dates cannot be changed.");
   const ctx = context(userId, options);
   await ctx.root.begin(async (transaction) => {
     const tx = inTransaction(ctx, transaction);
@@ -457,6 +456,7 @@ export async function mutateDayWorkouts(userId: string, date: string, input: Day
     ` as Row[];
     if (!programRow) throw new NoActiveProgramError();
     const plan = parse<BlockOnePlan>(programRow.plan_json, blockOnePlan);
+    if (date < planToday(plan)) throw new Error("Past dates cannot be changed.");
     const offset = calendarDaysBetween(plan.startsOn, date);
     if (offset < 0) throw new Error("Date is before the active program starts.");
 
@@ -747,7 +747,7 @@ export async function getWeekSchedule(userId: string, weekStart: string, options
   const plan = await activePlan(ctx);
   assertProgramWeek(plan, weekStart);
   const [state, blocks] = await Promise.all([readMapping(ctx, plan, weekStart), weekBlockState(ctx, plan, weekStart)]);
-  return assembleWeekSchedule(plan, weekStart, state, chicagoDate(), blocks.rows, blocks.resolve);
+  return assembleWeekSchedule(plan, weekStart, state, planToday(plan), blocks.rows, blocks.resolve);
 }
 
 function assertSwapDates(plan: BlockOnePlan, input: Extract<WeekAdjustmentInput, { action: "swap" }>, today: string) {
@@ -802,7 +802,7 @@ async function lockDayWorkoutEdits(ctx: Context, planId: string, dates: [string,
 export async function adjustWeek(userId: string, input: WeekAdjustmentInput, options?: ProductionRepositoryOptions): Promise<WeekAdjustmentResponse> {
   const ctx = context(userId, options);
   const plan = await activePlan(ctx);
-  const today = chicagoDate();
+  const today = planToday(plan);
   assertProgramWeek(plan, input.weekStart);
   let changedDates: [string, string] | null = null;
 
@@ -922,7 +922,7 @@ export async function publishProgram(userId: string, input: unknown, options?: P
   const plan = validatePlan(input);
   const planJson = JSON.stringify(plan);
   const ctx = context(userId, options);
-  const today = chicagoDate();
+  const today = planToday(plan);
   await ctx.root.begin(async (transaction) => {
     const tx = inTransaction(ctx, transaction);
     await query(tx, "mutation")`select pg_advisory_xact_lock(hashtext('training-log:publish:' || ${ctx.userId}::text))`;
@@ -955,6 +955,13 @@ export async function publishProgram(userId: string, input: unknown, options?: P
     await query(tx, "mutation")`update programs set active=true where user_id=${ctx.userId}::uuid and id=${plan.id} and not active`;
   });
   return getProgram(userId, options);
+}
+
+/** Read-only: today's date in the active plan's time zone (Chicago when there is no plan). One query. */
+export async function getTodayDate(userId: string, options?: ProductionRepositoryOptions): Promise<string> {
+  const ctx = context(userId, options);
+  const [row] = await query(ctx, "program")`select (case when jsonb_typeof(plan_json)='string' then (plan_json #>> '{}')::jsonb else plan_json end) ->> 'timezone' as timezone from programs where user_id=${ctx.userId}::uuid and active=true order by id limit 1` as Row[];
+  return planToday(row ? { timezone: row.timezone ?? undefined } : null);
 }
 
 export async function getProgram(userId: string, options?: ProductionRepositoryOptions) {

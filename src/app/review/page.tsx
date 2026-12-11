@@ -1,2 +1,4 @@
 import { Review } from "@/components/evidence";
-export default function Page() { return <Review />; }
+import { requestToday } from "@/lib/server/request-today";
+
+export default async function Page() { return <Review today={await requestToday()} />; }

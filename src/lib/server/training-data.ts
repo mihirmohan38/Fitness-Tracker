@@ -44,7 +44,7 @@ import {
   bundleBlocks,
   calendarDayName,
   calendarDaysBetween,
-  chicagoDate,
+  planToday,
   compactMapping,
   dateBoundBlocks,
   expandedMapping,
@@ -430,7 +430,7 @@ export function getToday(date: string, suppliedDb?: TrainingDatabase): TodayResp
     laterBlocks: open.filter((block) => block.id !== nextMain?.id && block.category !== "optional"),
     optionalBlocks: open.filter((block) => block.id !== nextMain?.id && block.category === "optional"),
     completedBlocks,
-    weekSchedule: weekSchedule(db, plan, weekStartForDate(plan, date), readMapping(db, plan, weekStartForDate(plan, date)), chicagoDate()),
+    weekSchedule: weekSchedule(db, plan, weekStartForDate(plan, date), readMapping(db, plan, weekStartForDate(plan, date)), planToday(plan)),
     dayWorkoutPrescription: dayState.prescription,
     dayWorkoutRevision: dayState.revision,
     workoutLibrary: programWorkoutLibrary(plan),
@@ -623,7 +623,18 @@ function persistedRotationVariantForDate(db: TrainingDatabase, date: string, key
   return row?.key ?? null;
 }
 
-export function getWeekSchedule(weekStart: string, suppliedDb?: TrainingDatabase, today = chicagoDate()): WeekScheduleResponse {
+/** Today in the active plan's time zone; the default for operations that are not given a date. */
+function defaultToday(suppliedDb?: TrainingDatabase): string {
+  const row = readyDb(suppliedDb).select({ planJson: programs.planJson }).from(programs).where(eq(programs.active, true)).get();
+  return planToday(row ? parseJson<BlockOnePlan>(row.planJson, blockOnePlan) : null);
+}
+
+/** Read-only: today's date for the active plan. */
+export function getTodayDate(suppliedDb?: TrainingDatabase): string {
+  return defaultToday(suppliedDb);
+}
+
+export function getWeekSchedule(weekStart: string, suppliedDb?: TrainingDatabase, today = defaultToday(suppliedDb)): WeekScheduleResponse {
   const db = readyDb(suppliedDb);
   const plan = activePlan(db);
   assertDate(today);
@@ -634,7 +645,7 @@ export function getWeekSchedule(weekStart: string, suppliedDb?: TrainingDatabase
 export function adjustWeek(
   input: WeekAdjustmentInput,
   suppliedDb?: TrainingDatabase,
-  today = chicagoDate(),
+  today = defaultToday(suppliedDb),
 ): WeekAdjustmentResponse {
   const db = readyDb(suppliedDb);
   assertDate(today);
@@ -715,7 +726,7 @@ export function mutateDayWorkouts(
   date: string,
   input: DayWorkoutMutationInput,
   suppliedDb?: TrainingDatabase,
-  today = chicagoDate(),
+  today = defaultToday(suppliedDb),
 ): TodayResponse {
   const db = readyDb(suppliedDb);
   assertDate(date);
@@ -1044,8 +1055,9 @@ export function getWeeklyReport(from: string, to: string, suppliedDb?: TrainingD
  * recorded work, note or one-day edit are released so they follow the new
  * plan; every other stored day keeps the plan it was trained under.
  */
-export function publishProgram(input: unknown, suppliedDb?: TrainingDatabase, today = chicagoDate()): ReturnType<typeof getProgram> {
+export function publishProgram(input: unknown, suppliedDb?: TrainingDatabase, suppliedToday?: string): ReturnType<typeof getProgram> {
   const plan = validatePlan(input);
+  const today = suppliedToday ?? planToday(plan);
   const planJson = JSON.stringify(plan);
   const db = readyDb(suppliedDb);
   db.$client.transaction(() => {

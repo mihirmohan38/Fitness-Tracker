@@ -78,3 +78,26 @@ test("a profile starts with no plan, and saving one never touches another profil
   assert.equal((await getToday(TEST_USER_ID, "2026-12-14", { sql })).program.name, "Push Pull Legs");
   assert.deepEqual((await sql`select count(*)::int as n from programs where active`).map((row) => row.n), [2]);
 }));
+
+test("today follows the plan's time zone and is read without writing", options, async () => {
+  await withIsolatedPostgres(async ({ sql }) => {
+    await publishProductionProgram(sql, TEST_USER_ID);
+    await createProfile(sql, OTHER_USER_ID, "other@example.test");
+    const { getTodayDate } = await import("@/lib/server/production-data");
+    const { planToday } = await import("@/lib/week-schedule");
+    // 2026-12-14 02:00 in Singapore is still 2026-12-13 in Chicago.
+    const instant = new Date("2026-12-13T18:00:00Z");
+    assert.equal(planToday({ timezone: "Asia/Singapore" }, instant), "2026-12-14");
+    assert.equal(planToday({ timezone: "America/Chicago" }, instant), "2026-12-13");
+    assert.equal(planToday(null, instant), "2026-12-13");
+    assert.equal(planToday({ timezone: "Not/AZone" }, instant), "2026-12-13");
+
+    const expected = (timeZone: string) => new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+    assert.equal(await getTodayDate(OTHER_USER_ID, { sql }), expected("America/Chicago"), "no plan yet: default zone");
+    await publishProgram(OTHER_USER_ID, customPlanInput, { sql });
+    const labels: string[] = [];
+    assert.equal(await getTodayDate(OTHER_USER_ID, { sql, onQuery: (label) => labels.push(label) }), expected("Asia/Singapore"));
+    assert.deepEqual(labels, ["program"]);
+    assert.equal(await getTodayDate(TEST_USER_ID, { sql }), expected("America/Chicago"), "Block 1 keeps Chicago");
+  });
+});

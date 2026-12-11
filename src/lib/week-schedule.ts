@@ -46,20 +46,31 @@ export function calendarDayName(date: string): string {
   return DAY_NAMES[new Date(`${date}T00:00:00Z`).getUTCDay()];
 }
 
-export function chicagoDate(now?: Date): string {
+export const DEFAULT_TIME_ZONE = "America/Chicago";
+
+/**
+ * Today's calendar date in a plan's time zone. A plan without one (Block 1)
+ * uses Chicago, as the app always has. TRAINING_LOG_TEST_TODAY pins the date in tests.
+ */
+export function planToday(plan?: { timezone?: string } | null, now?: Date): string {
   if (!now && process.env.TRAINING_LOG_TEST_TODAY) {
     assertIsoDate(process.env.TRAINING_LOG_TEST_TODAY);
     return process.env.TRAINING_LOG_TEST_TODAY;
   }
-  const instant = now ?? new Date();
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: "America/Chicago",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(instant);
+  const format = (timeZone: string) => new Intl.DateTimeFormat("en-US", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(now ?? new Date());
+  let parts: Intl.DateTimeFormatPart[];
+  try {
+    parts = format(plan?.timezone || DEFAULT_TIME_ZONE);
+  } catch {
+    // A stored zone this runtime does not know must not take the app down.
+    parts = format(DEFAULT_TIME_ZONE);
+  }
   const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((item) => item.type === type)?.value;
   return `${part("year")}-${part("month")}-${part("day")}`;
+}
+
+export function chicagoDate(now?: Date): string {
+  return planToday(null, now);
 }
 
 /**

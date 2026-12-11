@@ -27,6 +27,7 @@ export const getHistory = (userId: string, input?: Parameters<typeof local.getHi
 export const getWeeklyReport = (userId: string, from: string, to: string) => production() ? productionData.getWeeklyReport(userId, from, to) : Promise.resolve(local.getWeeklyReport(from, to));
 export const getProgram = (userId: string) => production() ? productionData.getProgram(userId) : Promise.resolve(local.getProgram());
 export const publishProgram = (userId: string, input: unknown) => production() ? productionData.publishProgram(userId, input) : Promise.resolve(local.publishProgram(input));
+export const getTodayDate = (userId: string) => production() ? productionData.getTodayDate(userId) : Promise.resolve(local.getTodayDate());
 export const getExport = (userId: string) => production() ? productionData.getExport(userId) : Promise.resolve(local.getExport());
 export const getWeekSchedule = (userId: string, weekStart: string) => production() ? productionData.getWeekSchedule(userId, weekStart) : Promise.resolve(local.getWeekSchedule(weekStart));
 export const adjustWeek = (userId: string, input: Parameters<typeof local.adjustWeek>[0]) => production() ? productionData.adjustWeek(userId, input) : Promise.resolve(local.adjustWeek(input));

@@ -28,8 +28,9 @@ export function HistoryDetail({ date }: { date: string }) {
   return <PageShell title={dateLabel(date)} subtitle="Prescription and recorded work"><Link className="text-button" href="/history">Back to history</Link>{error ? <ErrorNotice message={error} retry={reload} /> : !data ? <Loading /> : !data.days.length ? <p className="empty-state">No session is recorded for this date.</p> : data.days[0].blocks.map((block) => <BlockEvidence key={block.id} block={block} />)}</PageShell>;
 }
 
-export function Review() {
-  const [range, setRange] = useState(weekRange);
+/** `today` comes from the server, in the profile's time zone. */
+export function Review({ today }: { today?: string }) {
+  const [range, setRange] = useState(() => weekRange(today));
   const [from, setFrom] = useState(range.from);
   const [to, setTo] = useState(range.to);
   const [exportMessage, setExportMessage] = useState("");
@@ -37,7 +38,7 @@ export function Review() {
   const exporting = useRef(false);
   async function exportData(all = false) { if (exporting.current) return; exporting.current = true; setExportMessage("Preparing JSON…"); setExportError(""); try { await downloadJson(all ? "/api/export" : `/api/reports/weekly?from=${range.from}&to=${range.to}`, all ? "training-log-export.json" : `training-week-${range.from}.json`); setExportMessage(all ? "All training data exported." : "Week JSON exported."); } catch (reason) { setExportMessage(""); setExportError(`Export not completed. ${(reason as Error).message}`); } finally { exporting.current = false; } }
   const { data, error, errorCode, reload } = useResource<WeeklyReportResponse>(`/api/reports/weekly?from=${range.from}&to=${range.to}`);
-  const upcoming = data?.sessions.filter((day) => day.date > chicagoDate()).flatMap((day) => day.blocks).filter((block) => block.required && block.status === "not_started").length ?? 0;
+  const upcoming = data?.sessions.filter((day) => day.date > (today ?? chicagoDate())).flatMap((day) => day.blocks).filter((block) => block.required && block.status === "not_started").length ?? 0;
   return <PageShell title="Weekly review" subtitle={data ? `${data.program.name} · Week ${data.program.weekNumber}${data.program.isCalibration ? " · Calibration" : ""}` : "Your training evidence"} wide>
     <form className={styles.range} onSubmit={(event) => { event.preventDefault(); setRange({ from, to }); }}><label><span>From</span><input type="date" required value={from} max={to} onChange={(event) => setFrom(event.target.value)} /></label><label><span>To</span><input type="date" required value={to} min={from} onChange={(event) => setTo(event.target.value)} /></label><button className="button secondary">View period</button></form>
     {error ? <ResourceError message={error} code={errorCode} retry={reload} /> : !data ? <Loading label="Preparing your evidence…" /> : <>
