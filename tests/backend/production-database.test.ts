@@ -21,6 +21,14 @@ test("production pool is bounded and times out before a request can hang", () =>
   assert.equal(config.query_timeout, 15_000);
 });
 
+test("production pool keeps calendar dates as text so they cannot shift across time zones", () => {
+  const config = productionPoolConfig("postgresql://database.example/app");
+  const parseDate = config.types!.getTypeParser(1082, "text") as (value: string) => unknown;
+  assert.equal(parseDate("2026-12-11"), "2026-12-11");
+  const parseInteger = config.types!.getTypeParser(23, "text") as (value: string) => unknown;
+  assert.equal(parseInteger("42"), 42);
+});
+
 test("production pool is registered with Fluid Compute exactly once", () => {
   const fakePool = {
     on() { return fakePool; },

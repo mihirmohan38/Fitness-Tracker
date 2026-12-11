@@ -1,5 +1,5 @@
 import { attachDatabasePool } from "@vercel/functions";
-import { Pool, type PoolClient, type PoolConfig, type QueryResultRow } from "pg";
+import { Pool, types, type PoolClient, type PoolConfig, type QueryResultRow } from "pg";
 
 type QueryValue = unknown;
 type QueryRows = readonly (object | undefined)[];
@@ -19,6 +19,19 @@ export type ProductionRootSql = ProductionQuerySql & {
 type Queryable = Pick<Pool, "query"> | Pick<PoolClient, "query">;
 type AttachablePool = Pick<Pool, "connect" | "on" | "query">;
 
+const DATE_OID = 1082;
+/**
+ * Calendar dates stay as their `YYYY-MM-DD` text. The driver's default turns a
+ * DATE into a JavaScript Date at local midnight, which shifts the day whenever
+ * the server's time zone is ahead of UTC.
+ */
+const calendarDateTypes: NonNullable<PoolConfig["types"]> = {
+  getTypeParser: ((oid: number, format?: "text" | "binary") =>
+    oid === DATE_OID && format !== "binary"
+      ? (value: string) => value
+      : types.getTypeParser(oid, format as "text")) as NonNullable<PoolConfig["types"]>["getTypeParser"],
+};
+
 export const productionPoolConfig = (connectionString: string): PoolConfig => ({
   connectionString,
   // Fluid Compute can run concurrent requests in one instance. Two clients
@@ -29,6 +42,7 @@ export const productionPoolConfig = (connectionString: string): PoolConfig => ({
   connectionTimeoutMillis: 5_000,
   query_timeout: 15_000,
   application_name: "training-log-vercel",
+  types: calendarDateTypes,
 });
 
 function statement(
