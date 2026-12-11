@@ -49,11 +49,12 @@ Local development uses SQLite and stores its database at `data/training-log.db`.
 
 ## Vercel + Supabase
 
-The project includes an [environment template](.env.example) and a [deployment guide](docs/DEPLOYMENT.md). Local development stays on SQLite. When `DATABASE_URL` is configured, hosted API requests persist to Supabase Postgres instead. Add authentication and row-level security before exposing real workout data on a public URL.
+The project includes an [environment template](.env.example) and a [deployment guide](docs/DEPLOYMENT.md). Local development stays on SQLite with a single implicit profile and no sign-in. When `DATABASE_URL` is configured, hosted API requests persist to Supabase Postgres instead, and the app requires sign-in: it is invite-only, and each person sees only their own program and training evidence. See the deployment guide for inviting people.
 
 ## Project documents
 
 - [Product design](docs/PRODUCT-DESIGN.md)
+- [Multi-user profiles design](docs/MULTI-USER-TDD.md)
 - [UX specification](docs/UX-SPEC.md)
 - [Block 1 program](docs/PROGRAM-BLOCK-1.md)
 - [UX acceptance criteria](docs/UX-ACCEPTANCE.md)
