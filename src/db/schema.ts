@@ -91,6 +91,46 @@ export const weekAdjustments = sqliteTable(
   (table) => [primaryKey({ columns: [table.programId, table.weekStart] })],
 );
 
+/** Daily numbers (drizzle/0004_daily_numbers.sql). One implicit profile locally, so no user_id. */
+export const dailyTargets = sqliteTable("daily_targets", {
+  id: integer("id").primaryKey(),
+  steps: integer("steps"),
+  calories: integer("calories"),
+  proteinG: integer("protein_g"),
+  carbsG: integer("carbs_g"),
+  fatG: integer("fat_g"),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const dailySteps = sqliteTable("daily_steps", {
+  date: text("date").primaryKey(),
+  steps: integer("steps").notNull(),
+  source: text("source").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const foodEntries = sqliteTable(
+  "food_entries",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    date: text("date").notNull(),
+    label: text("label").notNull(),
+    calories: integer("calories").notNull(),
+    proteinG: real("protein_g").notNull(),
+    carbsG: real("carbs_g").notNull(),
+    fatG: real("fat_g").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [index("food_entries_date_idx").on(table.date)],
+);
+
+export const ingestTokens = sqliteTable("ingest_tokens", {
+  id: integer("id").primaryKey(),
+  tokenHash: text("token_hash").notNull().unique(),
+  createdAt: text("created_at").notNull(),
+  lastUsedAt: text("last_used_at"),
+});
+
 export type ProgramRow = typeof programs.$inferSelect;
 export type DayRow = typeof days.$inferSelect;
 export type BlockRow = typeof blocks.$inferSelect;

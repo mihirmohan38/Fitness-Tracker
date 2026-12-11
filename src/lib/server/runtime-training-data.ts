@@ -31,3 +31,6 @@ export const getTodayDate = (userId: string) => production() ? productionData.ge
 export const getExport = (userId: string) => production() ? productionData.getExport(userId) : Promise.resolve(local.getExport());
 export const getWeekSchedule = (userId: string, weekStart: string) => production() ? productionData.getWeekSchedule(userId, weekStart) : Promise.resolve(local.getWeekSchedule(weekStart));
 export const adjustWeek = (userId: string, input: Parameters<typeof local.adjustWeek>[0]) => production() ? productionData.adjustWeek(userId, input) : Promise.resolve(local.adjustWeek(input));
+
+// Daily numbers (steps, food, targets) live in their own repositories; see src/lib/server/daily-numbers.
+export { addFoodEntry, deleteFoodEntry, getDailyNumbers, getFoodEntries, resolveIngestToken, setSteps, setTargets, updateFoodEntry } from "./daily-numbers/runtime";

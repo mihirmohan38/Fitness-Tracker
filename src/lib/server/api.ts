@@ -55,6 +55,16 @@ export class PlanConflictError extends Error {
   }
 }
 
+/** A daily-numbers write for a date too far from the profile's today. */
+export class DateOutOfRangeError extends Error {
+  readonly code = "DATE_OUT_OF_RANGE";
+
+  constructor(message = "The date must be no more than 1 day after today and no more than 400 days before it.") {
+    super(message);
+    this.name = "DateOutOfRangeError";
+  }
+}
+
 export class StaleDayError extends Error {
   readonly code = "STALE_DAY";
 
@@ -115,6 +125,7 @@ export function apiError(error: unknown): NextResponse {
   if (error instanceof PlanConflictError) return NextResponse.json({ error: { code: error.code, message: error.message } }, { status: 409 });
   if (error instanceof NoActiveProgramError) return NextResponse.json({ error: { code: error.code, message: error.message } }, { status: 404 });
   if (error instanceof BeforeProgramStartError) return NextResponse.json({ error: { code: error.code, message: error.message } }, { status: 404 });
+  if (error instanceof DateOutOfRangeError) return NextResponse.json({ error: { code: error.code, message: error.message } }, { status: 400 });
   if (error instanceof PayloadTooLargeError) return NextResponse.json({ error: { code: error.code, message: error.message } }, { status: 413 });
   if (error instanceof ZodError) {
     return NextResponse.json({ error: { code: "INVALID_INPUT", message: "Request input is invalid.", issues: error.issues } }, { status: 400 });
