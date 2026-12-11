@@ -8,7 +8,8 @@ import { NextResponse, type NextRequest } from "next/server";
 
 import { MISCONFIGURED_MESSAGE, runtimeMode, sessionCookieOptions } from "@/lib/server/runtime-mode";
 
-const PUBLIC_PREFIXES = ["/login", "/auth/"];
+// `/.well-known/` serves OAuth discovery metadata, which MCP clients fetch without a session.
+const PUBLIC_PREFIXES = ["/login", "/auth/", "/.well-known/"];
 
 function isPublicPath(pathname: string): boolean {
   return PUBLIC_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(prefix));

@@ -48,8 +48,16 @@ function routeFiles(directory: string): string[] {
   });
 }
 
+/**
+ * The MCP endpoint is authorized by an OAuth access token, not the session
+ * cookie, and its handler only delegates to src/lib/server/mcp. Its profile
+ * scoping is checked by the MCP guard below instead. Exact path only: every
+ * other route keeps the shape check.
+ */
+const MCP_ROUTE = path.join("src", "app", "api", "mcp", "route.ts");
+
 test("every data API handler resolves the signed-in profile before touching the repository", () => {
-  const files = routeFiles(path.join(process.cwd(), "src/app/api"));
+  const files = routeFiles(path.join(process.cwd(), "src/app/api")).filter((file) => path.relative(process.cwd(), file) !== MCP_ROUTE);
   assert.ok(files.length >= 11);
   for (const file of files) {
     const source = readFileSync(file, "utf8");
@@ -63,6 +71,51 @@ test("every data API handler resolves the signed-in profile before touching the 
     assert.equal(scopedCalls, repositoryCalls, `${file}: a repository call does not take its profile from requireUser()`);
     assert.equal(authFirst, handlers, `${file}: a handler does not resolve the profile before anything else`);
   }
+});
+
+/** Each MCP tool and the runtime functions it may call. A tool with none never reads profile data. */
+const MCP_TOOL_RUNTIME_CALLS: Record<string, string[]> = {
+  get_today: ["getTodayDate", "getToday"],
+  get_week_schedule: ["getTodayDate", "getWeekSchedule"],
+  get_history: ["getHistory"],
+  get_training_day: ["getHistory"],
+  get_weekly_report: ["getWeeklyReport"],
+  get_program: ["getProgram"],
+  get_plan_format: [],
+  validate_plan: [],
+  save_plan: ["publishProgram"],
+};
+
+test("the MCP route only delegates, and takes no profile from anywhere but the verified token", () => {
+  const route = readFileSync(path.join(process.cwd(), MCP_ROUTE), "utf8");
+  assert.match(route, /return handleMcpRequest\(request\);/);
+  assert.doesNotMatch(route, /runtime-training-data|production-data|training-data|requireUser|cookies/);
+  assert.doesNotMatch(route, /export (?:async )?function (?:GET|PUT|PATCH|DELETE)\b/);
+
+  const server = readFileSync(path.join(process.cwd(), "src/lib/server/mcp/server.ts"), "utf8");
+  // The one place a tool's profile id comes from: the AuthInfo set by verifyAccessToken.
+  assert.match(server, /const profileId = context\.http\?\.authInfo\?\.extra\?\.profileId;/);
+  assert.match(server, /executeTool\(tool, args, \(\) => profileIdFrom\(context\), runtime\)/);
+  assert.match(server, /const profileId = resolveProfileId\(\);\n\s+return await tool\.run\(tool\.inputSchema\.parse\(args\), profileId, runtime\);/);
+});
+
+test("every MCP tool passes the verified profile id first to exactly the runtime functions it wraps", () => {
+  const source = readFileSync(path.join(process.cwd(), "src/lib/server/mcp/tools.ts"), "utf8");
+  // Tools reach data only through the injected runtime, never by importing a repository.
+  assert.doesNotMatch(source, /from "\.\.\/(?:production-data|training-data|profiles|production-database)"/);
+  assert.match(source, /import type \* as runtimeTrainingData from "\.\.\/runtime-training-data";/);
+
+  const blocks = source.split(/= defineTool\(\{/).slice(1);
+  const found: Record<string, string[]> = {};
+  for (const block of blocks) {
+    const name = block.match(/name: "([a-z_]+)"/)?.[1];
+    assert.ok(name, "a tool without a name");
+    const calls = [...block.matchAll(/runtime\.([A-Za-z]+)\(([^,)]*)/g)];
+    for (const [, fn, firstArgument] of calls) assert.equal(firstArgument, "profileId", `${name} calls ${fn} without the verified profile id first`);
+    if (calls.length) assert.match(block, /run: async \([^)]*, profileId, runtime\) =>/, `${name} must take profileId from executeTool`);
+    found[name] = calls.map(([, fn]) => fn);
+  }
+  assert.deepEqual(found, MCP_TOOL_RUNTIME_CALLS);
 });
 
 const profile = { id: "11111111-1111-4111-8111-111111111111", email: "a@example.test", displayName: null };
