@@ -1,6 +1,6 @@
 # Training plan format
 
-Last updated: 2026-12-11.
+Last updated: 2026-12-11 (queue plans).
 
 This is the reference for writing a training plan as JSON. It is enough to
 write a valid plan from scratch without reading the code. Every rule marked
@@ -12,10 +12,19 @@ Design background: [PER-USER-PLANS-TDD.md](PER-USER-PLANS-TDD.md).
 
 ## The model
 
-A **plan** is one weekly schedule that repeats every week. Each person
-(profile) has their own plans; one of them is **active** at a time.
+Each person (profile) has their own plans; one of them is **active** at a
+time. A plan comes in one of two styles:
 
-- The plan lists **workouts** per weekday. A workout is one thing a person
+- A **weekly plan** is one weekly schedule that repeats every week: Push on
+  Monday, Legs on Friday. This is the default.
+- A **queue plan** lists workouts with no fixed day: Push, Pull, Legs, done
+  one after another on whatever days the person trains. See
+  [Queue plans](#queue-plans).
+
+In both styles:
+
+- The plan lists **workouts** per weekday (in a queue plan, only the ones
+  fixed to a weekday). A workout is one thing a person
   starts and finishes, such as "Push" or "Mobility". In the JSON a workout is
   called a **block**: `schedule.monday` is an array of blocks. These docs say
   "workout" everywhere else.
@@ -29,6 +38,137 @@ A **plan** is one weekly schedule that repeats every week. Each person
 
 The plan keeps running after `totalWeeks`; Today then shows
 "Week N · Continuing program" until a new plan is saved.
+
+## Queue plans
+
+Use a queue plan when the person does not know which days they will train.
+Instead of a weekly schedule, the plan lists its workouts in order under
+`queue`, and each day they train they get the next one. They can still swap
+it for another workout or add a second one on the day.
+
+```text
+"queue": [ <Push workout>, <Pull workout>, <Legs workout> ]
+```
+
+**Which workout a day shows.**
+
+- **Next up** is the queue workout not done for the longest. Workouts never
+  completed come first, in list order; otherwise the one whose most recent
+  completion is oldest; a tie goes to the one earlier in the list. Doing
+  Push, Pull, then choosing Push again makes Legs next.
+- Only a workout marked complete counts as done. A skipped or partial one
+  does not move the queue on, so it stays next.
+- **Today** shows the next-up workout, worked out from completions on earlier
+  dates.
+- **After a queue workout is done, the day is done.** The day keeps that
+  workout and no other queue workout appears on it. A second session is
+  still possible: add a workout to the day by hand.
+- **A day that already holds a queue workout keeps it**: started, completed,
+  skipped, changed or added by hand. That is also how past days read back in
+  History, Review and the export.
+- **A past day with no queue workout stays empty.** Not training on a day is
+  not a miss: nothing is recorded or shown as skipped, and Review counts
+  nothing for it.
+- A **future date** opened on Today previews the workout that would be next
+  if nothing changes before then. The week strip shows future days as
+  `Open` instead, and Review does not count a previewed workout.
+- Completions are matched by workout key, including ones done under an
+  earlier plan. Keep the keys when revising to continue where the person is.
+
+**Choosing a different workout.** On a day the person can change the next-up
+workout to any workout in the plan (Today, `Change workout`), add a second one
+(`Add workout`), and restore the planned one. Once the chosen workout is
+complete, next-up follows it like any other completion. The one-day edit's own
+rules apply: only a `main` workout of kind `strength`, `running` or `skill`
+can be changed, only those kinds can be chosen or added, and past dates
+cannot be changed, so a session that was not logged on its day cannot be
+added later.
+
+**Fixed workouts.** `schedule` still works in a queue plan, for workouts tied
+to a weekday such as a daily mobility routine or a Saturday class. A day shows
+its queue workout first, then that weekday's fixed workouts. Fixed workouts
+are planned work as in a weekly plan: a required one left undone on a past day
+counts as not started in Review. Make a fixed workout `"required": false` if
+it should not.
+
+Enforced:
+
+- `queue` lists 1–12 workouts, each with a different key. Each is a full
+  workout definition, with the same fields and rules as any other workout.
+- A queue plan has no `movement`, `rotations` or `pinnedVariants`: days are
+  never swapped, and a queue already takes turns. Leave them out (an empty
+  `{}` or `[]` is accepted).
+- A workout key is either in the queue or in `schedule`, not both.
+
+Weeks still run Sunday to Saturday from `startsOn` for week numbers and
+Review. `totalWeeks`, `calibrationWeeks` and `timezone` mean what they mean in
+a weekly plan.
+
+### Complete example: queue plan
+
+This queue plan passes the validator. It is the plan used by the tests
+(`tests/fixtures/queue-plan.ts`). Push, Pull and Legs come up in turn on the
+days the person trains; an optional Mobility routine is on every day.
+
+```json
+{
+  "id": "ppl-queue-2026-12-13-v1",
+  "name": "Push Pull Legs queue",
+  "version": "v1",
+  "startsOn": "2026-12-13",
+  "totalWeeks": 8,
+  "timezone": "Asia/Singapore",
+  "queue": [
+    {
+      "key": "push",
+      "name": "Push",
+      "kind": "strength",
+      "category": "main",
+      "required": true,
+      "estimatedMinutes": 45,
+      "summary": "Push",
+      "activities": [
+          { "key": "bench_press", "name": "Bench press", "type": "exercise", "optional": false, "sets": { "min": 3, "max": 3 }, "reps": { "min": 5, "max": 8 }, "restSeconds": 120 },
+          { "key": "overhead_press", "name": "Overhead press", "type": "exercise", "optional": false, "sets": { "min": 3, "max": 3 }, "reps": { "min": 5, "max": 8 }, "restSeconds": 120 }
+      ]
+    },
+    {
+      "key": "pull",
+      "name": "Pull",
+      "kind": "strength",
+      "category": "main",
+      "required": true,
+      "estimatedMinutes": 45,
+      "summary": "Pull",
+      "activities": [
+          { "key": "deadlift", "name": "Deadlift", "type": "exercise", "optional": false, "sets": { "min": 3, "max": 3 }, "reps": { "min": 5, "max": 8 }, "restSeconds": 120 },
+          { "key": "barbell_row", "name": "Barbell row", "type": "exercise", "optional": false, "sets": { "min": 3, "max": 3 }, "reps": { "min": 5, "max": 8 }, "restSeconds": 120 }
+      ]
+    },
+    {
+      "key": "legs",
+      "name": "Legs",
+      "kind": "strength",
+      "category": "main",
+      "required": true,
+      "estimatedMinutes": 45,
+      "summary": "Legs",
+      "activities": [
+          { "key": "squat", "name": "Squat", "type": "exercise", "optional": false, "sets": { "min": 3, "max": 3 }, "reps": { "min": 5, "max": 8 }, "restSeconds": 120 }
+      ]
+    }
+  ],
+  "schedule": {
+    "sunday": [{ "key": "mobility", "name": "Mobility", "kind": "recovery", "category": "later", "required": false, "estimatedMinutes": 10, "summary": "Easy mobility", "activities": [{ "key": "mobility_flow", "name": "Mobility flow", "type": "recovery", "optional": false, "durationSeconds": 600 }] }],
+    "monday": [{ "key": "mobility", "name": "Mobility", "kind": "recovery", "category": "later", "required": false, "estimatedMinutes": 10, "summary": "Easy mobility", "activities": [{ "key": "mobility_flow", "name": "Mobility flow", "type": "recovery", "optional": false, "durationSeconds": 600 }] }],
+    "tuesday": [{ "key": "mobility", "name": "Mobility", "kind": "recovery", "category": "later", "required": false, "estimatedMinutes": 10, "summary": "Easy mobility", "activities": [{ "key": "mobility_flow", "name": "Mobility flow", "type": "recovery", "optional": false, "durationSeconds": 600 }] }],
+    "wednesday": [{ "key": "mobility", "name": "Mobility", "kind": "recovery", "category": "later", "required": false, "estimatedMinutes": 10, "summary": "Easy mobility", "activities": [{ "key": "mobility_flow", "name": "Mobility flow", "type": "recovery", "optional": false, "durationSeconds": 600 }] }],
+    "thursday": [{ "key": "mobility", "name": "Mobility", "kind": "recovery", "category": "later", "required": false, "estimatedMinutes": 10, "summary": "Easy mobility", "activities": [{ "key": "mobility_flow", "name": "Mobility flow", "type": "recovery", "optional": false, "durationSeconds": 600 }] }],
+    "friday": [{ "key": "mobility", "name": "Mobility", "kind": "recovery", "category": "later", "required": false, "estimatedMinutes": 10, "summary": "Easy mobility", "activities": [{ "key": "mobility_flow", "name": "Mobility flow", "type": "recovery", "optional": false, "durationSeconds": 600 }] }],
+    "saturday": [{ "key": "mobility", "name": "Mobility", "kind": "recovery", "category": "later", "required": false, "estimatedMinutes": 10, "summary": "Easy mobility", "activities": [{ "key": "mobility_flow", "name": "Mobility flow", "type": "recovery", "optional": false, "durationSeconds": 600 }] }]
+  }
+}
+```
 
 ## Saving a plan
 
@@ -82,10 +222,12 @@ accepted and ignored (see [Activity fields](#activity-fields)).
 | `movement` | object | no | `{}` | Weekday → array of up to 12 workout keys. See [Movement](#movement-week-swaps). |
 | `rotations` | array | no | `[]` | Up to 7 rotations. See [Rotations](#rotations). |
 | `pinnedVariants` | object | no | `{}` | `YYYY-MM-DD` date → variant key. See [Pinned variants](#pinned-variants). |
+| `queue` | array | no | | 1–12 workouts with no fixed weekday. Makes this a queue plan; see [Queue plans](#queue-plans). Cannot be combined with `movement`, `rotations` or `pinnedVariants`. |
 
 ## Workout fields
 
-A workout appears in `schedule.<weekday>` or as a rotation variant.
+A workout appears in `schedule.<weekday>`, as a rotation variant, or in
+`queue`.
 
 | Field | Type | Required | Constraints (enforced) |
 | --- | --- | --- | --- |
@@ -104,6 +246,7 @@ Rules across the plan (enforced):
 - A workout key may appear only once per weekday.
 - A workout key used in more than one place (on several days, or in the
   schedule and in a rotation) must have exactly the same definition each time.
+  A queue workout's key cannot be used in `schedule`.
   Missing defaults are filled in before the comparison, so an omitted
   `"optional": false` still matches.
 
@@ -185,7 +328,8 @@ each exercise gets an empty `baseline` field. A `baseline` you send (for
 example in a plan read from `GET /api/program`) is discarded and regenerated,
 so a plan read from the app can be saved again under a new `id`.
 
-Enforced as a final check: every workout, including each rotation variant, is
+Enforced as a final check: every workout, including each rotation variant and
+each queue workout, is
 started the way the workout screen starts it. A workout that would fail is
 reported as `...: workout "<name>" cannot be started: <reason>`. The limits
 above are meant to make this check unreachable; it is a backstop.
@@ -372,7 +516,7 @@ Things to know when revising:
   stored in an older form (with `lowerVariants` and no `movement`) that the
   validator refuses.
 
-## Complete example
+## Complete example: weekly plan
 
 This plan passes the validator. It is the plan used by the tests
 (`tests/fixtures/custom-plan.ts`), written out as JSON.
@@ -635,5 +779,12 @@ before.
 | `pinnedVariants.2026-12-17: "pull_speed" is not a variant of a thursday rotation.` | The pin's date is on a weekday without that variant. |
 | `pinnedVariants.2026-12-06: the date is before startsOn (2026-12-13).` | Pins must be on or after `startsOn`. |
 | `timezone: "Singapore Time" is not a known time zone.` | Use an IANA name, such as `Asia/Singapore`. |
+| `queue: Too small: expected array to have >=1 items` | A queue needs at least one workout; at most 12. |
+| `queue: each workout must have a different key.` | Two queue workouts share a key. |
+| `queue.legs.squat: an exercise needs a sets range.` | Queue workouts follow the same rules as any workout; paths use `queue.<workout key>`. |
+| `schedule.monday: "pull" is in the queue and cannot also be fixed to monday; ...` | A workout is either in the queue or on a weekday. Use a different key for the fixed one. |
+| `movement: a queue plan has no fixed training days to swap; remove movement.` | Queue plans have no week swaps. |
+| `rotations: a queue plan cannot have rotations; list every workout that takes turns in queue instead.` | Move the variants into `queue`. |
+| `pinnedVariants: a queue plan has no rotations to pin; remove pinnedVariants.` | Remove the pins. |
 | `calibrationWeeks: week 9 is beyond totalWeeks.` | Calibration weeks must be within the plan. |
 | `The plan is too large (N bytes; the limit is 200000).` | Shorten the plan. |

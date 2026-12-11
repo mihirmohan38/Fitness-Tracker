@@ -1,6 +1,6 @@
 # Per-user training plans: technical design
 
-Status: implemented on `feat/per-user-plans`. Last updated: 2026-12-11.
+Status: implemented on `feat/per-user-plans`; queue plans on `feat/queue-plans`. Last updated: 2026-12-11.
 
 ## Goal
 
@@ -111,8 +111,9 @@ that was wrong for them, plus a revision to make before first use.
 
 A plan has an optional `timezone` (IANA name, default `America/Chicago`).
 `planToday(plan)` gives today's date for every server rule: past-date edits,
-swaps, and the release cut-off. Pages get the date from the server through
-`requestToday()` and `getTodayDate` (one read-only query), not the browser.
+swaps, and the release cut-off. Pages get the plan's zone from the server
+through `requestTimeZone()` and `getPlanTimeZone` (one read-only query); the
+browser takes today from its own clock in that zone.
 A stored zone the runtime does not know falls back to Chicago.
 
 Why: the plan is the only per-profile data that already exists and is saved
@@ -129,7 +130,56 @@ Why: plans are written by a person with an AI assistant. A JSON format with a
 strict validator and precise messages is the smallest useful surface. The MCP
 server wraps `publishProgram` as `save_plan`; see [MCP-TDD.md](MCP-TDD.md).
 
-### 8. SQLite keeps parity with PostgreSQL
+### 8. A queue is a plan style, not a separate feature
+
+A plan may list `queue`: 1–12 workouts with no fixed weekday, in order. A
+date shows, in this order of precedence: the queue workouts it already holds
+(any stored block or one-day edit with a queue key, whatever its status); for
+a date before today, none; otherwise the workout not done for longest,
+counted from `complete` workouts on earlier dates (never-done first in list
+order, then oldest most recent completion, ties by list order). That is
+`queueDayFor` / `nextQueueWorkout` in `src/lib/week-schedule.ts`, used by both
+repositories through `resolvedBlocksForDate` and `queueWeekDay`. The format is
+in [PLAN-FORMAT.md](PLAN-FORMAT.md#queue-plans).
+
+Why a plan style: everything else a person does with a day (start, log, skip,
+change or add a workout, History, Review, export, MCP) already works on "the
+workouts a date resolves to". Making the queue one more way to resolve a date
+reuses all of it; a separate "queue" feature beside the plan would need its own
+storage, its own reads and its own interaction with plan revisions. A plan
+with a queue may still fix workouts to weekdays through `schedule`, so a daily
+routine or a weekly class keeps working. It cannot have `movement`,
+`rotations` or `pinnedVariants`: a queue already takes turns, and there are
+no fixed training days to swap.
+
+Why longest since done, rather than a pointer that advances: it needs no
+stored position, so there is nothing to repair. Choosing a different workout
+on a day (a one-day edit) and completing it is reflected automatically, and
+it is read in the same set-based queries as rotation history (no new
+statements; `$.queue[*].key` sits beside `$.rotations[*].variants[*].key`).
+Completions are matched by key across plans, so keys carry over a revision.
+
+Why an untrained past day is empty rather than missed: the person chose a
+queue because they do not know which days they train. A day without training
+is a rest day, so Today, History and Review show nothing for it and count
+nothing. Today shows the next-up workout and counts it as any not-started
+workout; a later date previews it on Today but the week strip shows it as
+`Open` and Review leaves it out, so it is never counted twice. Once a queue
+workout is done, the day is done: it holds that workout and no further queue
+workout appears.
+
+To keep "a stored queue workout fixes the day" safe, a queue workout row is
+stored only when it is acted on: materializing another block of the day
+(starting the fixed Mobility) does not store the next-up workout, and a
+one-day edit keeps a chosen queue workout in the edit until it is started.
+Otherwise a restore, or starting Mobility, would pin a workout to a day on
+which it was never trained and show it as not started afterwards.
+
+The week schedule marks every day of a queue plan `queue_plan` (not
+swappable), adds `queue: { status, blocks }` to each day, and `adjustWeek`
+refuses a queue plan with a 400. Today offers no Adjust week for it.
+
+### 9. SQLite keeps parity with PostgreSQL
 
 `publishProgram`, `getTodayDate` and the plan-driven rules exist in both
 `training-data.ts` and `production-data.ts`. The same scenarios run against
@@ -160,8 +210,8 @@ hosted-only concern.
   day on another plan cannot be swapped or undone; a plan read back from the
   app can be saved under a new id.
 - `tests/postgres/custom-plan.test.ts` also covers plans stored as a JSON
-  object, profile isolation and `NO_PROGRAM`, `getTodayDate` (time zone, one
-  query), re-saving a plan stored as a string scalar or object in any key
+  object, profile isolation and `NO_PROGRAM`, `getPlanTimeZone` and
+  `getTodayDate` (time zone, one query each), re-saving a plan stored as a string scalar or object in any key
   order, and a publish that waits for a concurrent workout start.
 - `tests/backend/program-route.test.ts`: `POST /api/program` refuses a body
   declared larger than 1 MB with `413` before parsing it.
@@ -169,6 +219,14 @@ hosted-only concern.
   `savePlanForProfile` saves one.
 - `tests/backend/profile-scope.test.ts`: the new `POST` resolves the profile
   first.
+- Queue plans: `tests/backend/queue-schedule.test.ts` (next-up rules, what a
+  date resolves to, the week day shape), queue rules in
+  `tests/backend/plan-validation.test.ts`, five queue scenarios in
+  `tests/fixtures/custom-plan-scenarios.ts` (both databases), and
+  `tests/postgres/queue-plan.test.ts` (Today's statement budget and no-write
+  check, profile isolation, plan stored as a JSON object or string scalar).
+  `tests/backend/plan-format-doc.test.ts` checks that both complete examples
+  in PLAN-FORMAT.md are the test fixtures.
 - Existing Block 1 tests run unchanged.
 
 ## Rollout
@@ -179,7 +237,10 @@ hosted-only concern.
    let the person save their own.
 
 Rolling back after a custom plan has been saved is unsafe: the old code would
-apply Block 1's swap and rotation rules to it.
+apply Block 1's swap and rotation rules to it. Queue plans also need no
+migration. Rolling back after one has been saved would leave that profile
+with only its fixed workouts: older code ignores `queue` when reading, and its
+validator refuses a plan that has one.
 
 ## Open questions
 
@@ -205,7 +266,21 @@ apply Block 1's swap and rotation rules to it.
 - `profile:publish-plan --block-1` saves Block 1 through the older
   `publishProductionProgram`, which does not release untouched future days
   (noted in [DEPLOYMENT.md](DEPLOYMENT.md)).
-- The rotation-completion rows read by `week-block-state` (week schedule) and
-  `getBlock` grow with the profile's whole history; the query count stays
-  fixed, but row volume should be bounded (for example by a per-rotation count)
-  before histories get long.
+- The rotation-completion rows read by `week-block-state` (week schedule),
+  `bulk-state` (Today, History, Review) and `getBlock` grow with the profile's
+  whole history; the query count stays fixed, but row volume should be
+  bounded before histories get long. A queue plan makes this grow faster:
+  every completed queue workout is a row. Next-up only needs each queue key's
+  latest completion before the date, so one row per key (plus any completions
+  dated today or later) would do.
+- Queue plans: a session not logged on its day cannot be added afterwards,
+  because past dates cannot be edited and an untrained past day has no queue
+  workout to start. A late-evening workout that runs past midnight is fine
+  once started. Allowing a past-date "Add workout" would fix this, but changes
+  the one-day edit's rules.
+- Queue plans: a one-day edit made on a future date freezes that date's
+  next-up workout as it was when the edit was made. If another workout is
+  completed in between, that date still shows the frozen one.
+- Queue plans: a one-day edit on a past date that was never trained (a
+  workout changed or added, then not done) still shows that workout as not
+  started in Review, as for any edited day.

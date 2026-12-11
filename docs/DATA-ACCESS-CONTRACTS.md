@@ -40,6 +40,12 @@ also checks that:
 | `/api/blocks/[id]` | Block detail | Enforced | 3 | Sparse vs dense history and exercise library |
 | `/api/daily` | Daily numbers | Enforced | 1 | 1 day with no entries vs 14 days with 70 entries |
 
+A queue plan's next-up workout comes from the same set-based completion rows
+as rotations (`$.queue[*].key` beside `$.rotations[*].variants[*].key`), so
+Today on a queue plan is the same three statements as on a weekly plan;
+`tests/postgres/queue-plan.test.ts` checks the count, cardinality and that
+nothing is written.
+
 Program, Week Schedule, and Block Detail have executable total-query and
 no-write contracts in `tests/postgres/workout-execution.test.ts`. Block Detail
 loads context, current evidence, and all exercise memory in three statements.
@@ -56,11 +62,14 @@ For a profile with no saved plan, reads that need the active plan return
 
 ### Page-render read
 
-The Today, Program, and Review pages call the repository read `getTodayDate`
-once per server render, through `requestToday()`, to get today's date in the
-active plan's time zone. It is not a GET route, so it is not in the registry.
-It must stay one read-only statement. `tests/postgres/custom-plan.test.ts`
-checks the statement count; it does not yet check for writes.
+The Today, Program, and Review pages call the repository read `getPlanTimeZone`
+once per server render, through `requestTimeZone()`, to get the active plan's
+time zone (Chicago when there is no plan). The browser then takes today's date
+from its own clock in that zone (`todayIn` in `src/lib/client/format.ts`).
+Today opened with `?date=` skips the read. It is not a GET route, so it is not
+in the registry. It must stay one read-only statement filtered by `user_id`.
+`tests/postgres/custom-plan.test.ts` checks the statement count; it does not
+yet check for writes.
 
 ### MCP tools
 

@@ -8,6 +8,7 @@ It deliberately does not coach, prescribe progression, or generate plan changes.
 
 - Shows the next prescribed workout and its required, later, optional, and complete blocks
 - Keeps the active weekly schedule available after its nominal duration until a newer program is published
+- Runs either a weekly plan (workouts on fixed weekdays) or a queue plan (workouts with no fixed day: each training day gets the one not done for longest, and untrained days are not counted as missed); see [docs/PLAN-FORMAT.md](docs/PLAN-FORMAT.md)
 - Records sets, reps, load, units, RIR, rest, duration, quality, substitutions, and notes
 - Supports upper/lower sessions, running, sport, skill work, classes, and daily flexibility
 - Displays prior performance alongside the current prescription
