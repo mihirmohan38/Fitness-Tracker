@@ -19,6 +19,7 @@
     "profile:invite": "node --import tsx scripts/profile-invite.ts",
     "profile:claim-owner": "node --import tsx scripts/profile-claim-owner.ts",
     "profile:publish-plan": "node --import tsx scripts/profile-publish-plan.ts",
+    "profile:ingest-token": "node --import tsx scripts/profile-ingest-token.ts",
     "db:generate": "drizzle-kit generate",
     "test:backend": "node --import tsx --test tests/backend/**/*.test.ts",
     "test:postgres": "node --import tsx --test tests/postgres/**/*.test.ts",

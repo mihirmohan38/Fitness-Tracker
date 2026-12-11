@@ -11,6 +11,7 @@ const apiRoot = path.join(process.cwd(), "src", "app", "api");
  */
 const registeredGetRoutes = {
   "src/app/api/blocks/[id]/route.ts": "enforced",
+  "src/app/api/daily/route.ts": "enforced",
   "src/app/api/export/route.ts": "enforced",
   "src/app/api/history/route.ts": "enforced",
   "src/app/api/program/route.ts": "enforced",

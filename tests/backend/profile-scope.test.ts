@@ -8,12 +8,12 @@ import { NotInvitedError, UnauthenticatedError, requireUser, type RequireUserDep
 import { safeNextPath } from "@/lib/server/auth-redirect";
 import { FIRST_PROFILE_ID, MISCONFIGURED_MESSAGE, runtimeMode, sessionCookieOptions } from "@/lib/server/runtime-mode";
 
-const OWNED_TABLES = ["programs", "days", "blocks", "sets", "activities", "week_adjustments"];
+const OWNED_TABLES = ["programs", "days", "blocks", "sets", "activities", "week_adjustments", "daily_targets", "daily_steps", "food_entries", "ingest_tokens"];
 
-/** Extracts each tagged SQL template passed to query(...) in the hosted repository. */
-function repositoryStatements(source: string): Array<{ line: number; sql: string }> {
-  const statements: Array<{ line: number; sql: string }> = [];
-  const opener = /query\((?:ctx|tx), "[a-z-]+"\)`/g;
+/** Extracts each tagged SQL template passed to query(...) in a hosted repository. */
+function repositoryStatements(source: string): Array<{ line: number; label: string; sql: string }> {
+  const statements: Array<{ line: number; label: string; sql: string }> = [];
+  const opener = /query\((?:ctx|tx|root), "([a-z-]+)"\)`/g;
   for (let match = opener.exec(source); match; match = opener.exec(source)) {
     const start = match.index + match[0].length;
     let end = start;
@@ -23,21 +23,43 @@ function repositoryStatements(source: string): Array<{ line: number; sql: string
       else if (source.startsWith("`}", end) && depth > 0) { depth -= 1; end += 1; continue; }
       else if (source[end] === "`" && depth === 0) break;
     }
-    statements.push({ line: source.slice(0, start).split("\n").length, sql: source.slice(start, end) });
+    statements.push({ line: source.slice(0, start).split("\n").length, label: match[1], sql: source.slice(start, end) });
   }
   return statements;
 }
 
+/**
+ * The one hosted statement that cannot be scoped to a profile: it finds the
+ * profile an iPhone ingest token belongs to, by the token's hash.
+ */
+const UNSCOPED_LOOKUPS: Record<string, RegExp> = {
+  "ingest-lookup": /^\s*select user_id::text as user_id, token_hash from ingest_tokens where token_hash=\$\{hash\}\s*$/,
+};
+
+const HOSTED_REPOSITORIES: Array<{ file: string; minimumStatements: number }> = [
+  { file: "src/lib/server/production-data.ts", minimumStatements: 40 },
+  { file: "src/lib/server/daily-numbers/postgres.ts", minimumStatements: 10 },
+];
+
 test("every hosted SQL statement scopes each owned table it touches to a profile", () => {
-  const source = readFileSync(path.join(process.cwd(), "src/lib/server/production-data.ts"), "utf8");
-  const statements = repositoryStatements(source);
-  assert.ok(statements.length >= 40, `expected to find the repository's statements, found ${statements.length}`);
   const tablePattern = new RegExp(`\\b(?:from|join|into|update)\\s+(?:${OWNED_TABLES.join("|")})\\b`, "g");
-  for (const { line, sql } of statements) {
-    const tables = sql.match(tablePattern)?.length ?? 0;
-    const scoped = sql.match(/\buser_id\b/g)?.length ?? 0;
-    assert.ok(scoped >= tables, `production-data.ts:${line} touches ${tables} owned table reference(s) but mentions user_id ${scoped} time(s)`);
+  for (const { file, minimumStatements } of HOSTED_REPOSITORIES) {
+    const source = readFileSync(path.join(process.cwd(), file), "utf8");
+    const statements = repositoryStatements(source);
+    assert.ok(statements.length >= minimumStatements, `expected to find ${file}'s statements, found ${statements.length}`);
+    for (const { line, label, sql } of statements) {
+      if (UNSCOPED_LOOKUPS[label]) {
+        assert.match(sql, UNSCOPED_LOOKUPS[label], `${file}:${line} "${label}" may only look a profile up by token hash`);
+        continue;
+      }
+      const tables = sql.match(tablePattern)?.length ?? 0;
+      const scoped = sql.match(/\buser_id\b/g)?.length ?? 0;
+      assert.ok(scoped >= tables, `${file}:${line} touches ${tables} owned table reference(s) but mentions user_id ${scoped} time(s)`);
+    }
   }
+  // Exactly one statement is exempt, and it lives in the daily numbers repository.
+  const daily = readFileSync(path.join(process.cwd(), "src/lib/server/daily-numbers/postgres.ts"), "utf8");
+  assert.equal(repositoryStatements(daily).filter(({ label }) => UNSCOPED_LOOKUPS[label]).length, 1);
 });
 
 function routeFiles(directory: string): string[] {
@@ -56,14 +78,23 @@ function routeFiles(directory: string): string[] {
  */
 const MCP_ROUTE = path.join("src", "app", "api", "mcp", "route.ts");
 
+/**
+ * The iPhone steps ingest is authorized by an ingest token, not the session
+ * cookie, and its handler only delegates to src/lib/server/daily-numbers.
+ * tests/backend/ingest-steps.test.ts proves it takes the profile only from the
+ * token and calls only setSteps. Exact path only.
+ */
+const INGEST_ROUTE = path.join("src", "app", "api", "ingest", "steps", "route.ts");
+const TOKEN_ROUTES = new Set([MCP_ROUTE, INGEST_ROUTE]);
+
 test("every data API handler resolves the signed-in profile before touching the repository", () => {
-  const files = routeFiles(path.join(process.cwd(), "src/app/api")).filter((file) => path.relative(process.cwd(), file) !== MCP_ROUTE);
-  assert.ok(files.length >= 11);
+  const files = routeFiles(path.join(process.cwd(), "src/app/api")).filter((file) => !TOKEN_ROUTES.has(path.relative(process.cwd(), file)));
+  assert.ok(files.length >= 14);
   for (const file of files) {
     const source = readFileSync(file, "utf8");
     const handlers = source.match(/export async function (?:GET|POST|PUT|PATCH|DELETE)\b/g)?.length ?? 0;
-    const repositoryCalls = source.match(/await (?:get|mutate|modify|write|adjust|publish)[A-Za-z]*\(/g)?.length ?? 0;
-    const scopedCalls = source.match(/await (?:get|mutate|modify|write|adjust|publish)[A-Za-z]*\(userId\b/g)?.length ?? 0;
+    const repositoryCalls = source.match(/await (?:get|mutate|modify|write|adjust|publish|set|add|update|delete)[A-Za-z]*\(/g)?.length ?? 0;
+    const scopedCalls = source.match(/await (?:get|mutate|modify|write|adjust|publish|set|add|update|delete)[A-Za-z]*\(userId\b/g)?.length ?? 0;
     // The profile is resolved as the first statement, before the request body or parameters are read.
     const authFirst = source.match(/\{\n\s+try \{\n\s+const userId = \(await requireUser\(\)\)\.id;/g)?.length ?? 0;
     assert.ok(handlers > 0, `${file} exports no handler`);
@@ -84,6 +115,13 @@ const MCP_TOOL_RUNTIME_CALLS: Record<string, string[]> = {
   get_plan_format: [],
   validate_plan: [],
   save_plan: ["publishProgram"],
+  get_daily_numbers: ["getTodayDate", "getDailyNumbers"],
+  get_food_entries: ["getTodayDate", "getFoodEntries"],
+  log_food: ["addFoodEntry"],
+  update_food_entry: ["updateFoodEntry"],
+  delete_food_entry: ["deleteFoodEntry"],
+  set_steps: ["setSteps"],
+  set_daily_targets: ["setTargets"],
 };
 
 test("the MCP route only delegates, and takes no profile from anywhere but the verified token", () => {
