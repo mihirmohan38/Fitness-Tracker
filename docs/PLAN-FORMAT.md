@@ -33,11 +33,15 @@ The plan keeps running after `totalWeeks`; Today then shows
 ## Saving a plan
 
 A plan is saved for one profile and becomes that profile's active plan at
-once. There is no plan editor in the app. Two ways to save one:
+once. There is no plan editor in the app. Three ways to save one:
 
 - **API.** `POST /api/program` with the plan JSON as the request body, as the
   signed-in person. The plan is saved for that person. The response has the
   same shape as `GET /api/program`. In local development there is no sign-in.
+- **MCP.** The `save_plan` tool of the MCP server, from the person's own
+  Claude or ChatGPT. It runs the same validation and saving as the API and
+  reports problems as a tool error with the same `issues`. See
+  [MCP.md](MCP.md).
 - **Operator command.** From a terminal with `DIRECT_URL` set:
 
   ```bash

@@ -57,6 +57,18 @@ active plan's time zone. It is not a GET route, so it is not in the registry.
 It must stay one read-only statement. `tests/postgres/custom-plan.test.ts`
 checks the statement count; it does not yet check for writes.
 
+### MCP tools
+
+`/api/mcp` exports only POST, so it is not in the GET registry. Each MCP tool
+calls the same repository function as its API counterpart (`getToday`,
+`getWeekSchedule`, `getHistory`, `getWeeklyReport`, `getProgram`,
+`publishProgram`), so the budgets above apply per call; no tool has SQL of
+its own. `get_today` and `get_week_schedule` add the one-statement
+`getTodayDate` read when no date is given. `get_history` returns at most 50
+days. Each MCP request also makes one profile lookup
+(`profiles.auth_user_id`), as `requireUser()` does for API requests.
+`tests/backend/profile-scope.test.ts` checks which functions each tool calls.
+
 ## Required test coverage
 
 `tests/backend/read-route-inventory.test.ts` discovers GET route files and

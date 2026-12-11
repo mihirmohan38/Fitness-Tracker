@@ -109,3 +109,12 @@ own plan with `POST /api/program`. Plan format:
 
 Supabase's built-in email sender allows only a few messages per hour; set up
 custom SMTP before inviting many people.
+
+## MCP server
+
+The app serves a remote MCP server at `<SITE_URL>/api/mcp` for people to
+connect their own Claude or ChatGPT. It needs Supabase Auth's OAuth 2.1 server
+(Authentication → OAuth Server: enable, authorization path `/oauth/consent`,
+dynamic client registration on) and no new environment variables. Until that
+is enabled, `/api/mcp` answers 401. Setup, checks and limits:
+[MCP.md](MCP.md).

@@ -51,12 +51,16 @@ Local development uses SQLite and stores its database at `data/training-log.db`.
 
 The project includes an [environment template](.env.example) and a [deployment guide](docs/DEPLOYMENT.md). Local development stays on SQLite with a single implicit profile and no sign-in. When `DATABASE_URL` is configured, hosted API requests persist to Supabase Postgres instead, and the app requires sign-in: it is invite-only, and each person sees only their own program and training evidence. See the deployment guide for inviting people.
 
+A hosted deployment also serves a remote MCP server at `/api/mcp`, so each person can connect their own Claude or ChatGPT to read their training data and save training plans. See [docs/MCP.md](docs/MCP.md).
+
 ## Project documents
 
 - [Product design](docs/PRODUCT-DESIGN.md)
 - [Multi-user profiles design](docs/MULTI-USER-TDD.md)
 - [Per-user plans design](docs/PER-USER-PLANS-TDD.md)
 - [Training plan format](docs/PLAN-FORMAT.md)
+- [MCP server: setup and use](docs/MCP.md)
+- [MCP server design](docs/MCP-TDD.md)
 - [UX specification](docs/UX-SPEC.md)
 - [Block 1 program](docs/PROGRAM-BLOCK-1.md)
 - [UX acceptance criteria](docs/UX-ACCEPTANCE.md)

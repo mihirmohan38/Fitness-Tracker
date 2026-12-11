@@ -126,8 +126,8 @@ Plans are saved with `POST /api/program` (the signed-in profile) or
 `publishProgram`, which runs `validatePlan` first. There is no in-app editor.
 
 Why: plans are written by a person with an AI assistant. A JSON format with a
-strict validator and precise messages is the smallest useful surface. An MCP
-server that wraps `publishProgram` is the planned next step.
+strict validator and precise messages is the smallest useful surface. The MCP
+server wraps `publishProgram` as `save_plan`; see [MCP-TDD.md](MCP-TDD.md).
 
 ### 8. SQLite keeps parity with PostgreSQL
 
@@ -186,8 +186,8 @@ apply Block 1's swap and rotation rules to it.
 - Time zone on the plan or the profile. The plan was the cheapest place, but
   a person who travels must save a new plan to change zone. A profile setting
   would need a migration and a second source of "today".
-- No in-app editor. Until the MCP server exists, saving a plan needs `curl`
-  with a session cookie or an operator.
+- No in-app editor. Saving a plan needs the MCP server (`save_plan`, see
+  [MCP.md](MCP.md)), `curl` with a session cookie, or an operator.
 - Some schedule labels are still keyed to Block 1 workout names.
   `anchoredReason` returns `daily` only for `flexibility` and `linked_check_in`
   only for `knee_checkin_from_tuesday`; the `fixed_event` role is given only
