@@ -88,13 +88,17 @@ test("an MCP client initializes, lists the tools, reads the plan and saves a new
 
     const listed = (await rpc(await send("tools/list"))).result as { tools: Array<{ name: string; annotations?: { readOnlyHint?: boolean }; inputSchema: { properties?: Record<string, unknown> } }> };
     assert.deepEqual(listed.tools.map((tool) => tool.name).sort(), [
+      "delete_food_entry", "get_daily_numbers", "get_food_entries",
       "get_history", "get_plan_format", "get_program", "get_today", "get_training_day",
-      "get_week_schedule", "get_weekly_report", "save_plan", "validate_plan",
+      "get_week_schedule", "get_weekly_report", "log_food", "save_plan", "set_daily_targets", "set_steps",
+      "update_food_entry", "validate_plan",
     ]);
     const savePlan = listed.tools.find((tool) => tool.name === "save_plan")!;
     assert.equal(savePlan.annotations?.readOnlyHint, false);
     assert.deepEqual(Object.keys(savePlan.inputSchema.properties ?? {}), ["plan"]);
-    for (const tool of listed.tools.filter((candidate) => candidate.name !== "save_plan")) assert.equal(tool.annotations?.readOnlyHint, true, tool.name);
+    const writing = new Set(["save_plan", "log_food", "update_food_entry", "delete_food_entry", "set_steps", "set_daily_targets"]);
+    for (const tool of listed.tools.filter((candidate) => !writing.has(candidate.name))) assert.equal(tool.annotations?.readOnlyHint, true, tool.name);
+    for (const tool of listed.tools.filter((candidate) => writing.has(candidate.name))) assert.equal(tool.annotations?.readOnlyHint, false, tool.name);
 
     const program = await callTool(send, "get_program");
     assert.notEqual(program.isError, true);
@@ -135,6 +139,38 @@ test("an MCP client initializes, lists the tools, reads the plan and saves a new
     assert.match(format.content[0].text, /^# Training plan format/);
 
     assert.deepEqual(verified.slice(0, 3), [undefined, "wrong-token", TOKEN]);
+  } finally {
+    delete process.env.TRAINING_LOG_TEST_TODAY;
+  }
+});
+
+test("an MCP client records food, steps and targets and reads the day's numbers back", async () => {
+  try {
+    const { send } = await setup();
+    await rpc(await send("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } }));
+
+    const targets = await callTool(send, "set_daily_targets", { steps: 10_000, calories: 2200, protein_g: 150 });
+    assert.notEqual(targets.isError, true, targets.content[0].text);
+    const logged = await callTool(send, "log_food", { label: "Porridge", calories: 350, protein_g: 12.5, carbs_g: 55, fat_g: 8 });
+    assert.notEqual(logged.isError, true, logged.content[0].text);
+    const entry = JSON.parse(logged.content[0].text) as { id: number; date: string };
+    assert.equal(entry.date, "2026-12-13");
+    await callTool(send, "log_food", { label: "Salmon and rice", calories: 650, protein_g: 40, carbs_g: 70, fat_g: 20.5 });
+    const steps = await callTool(send, "set_steps", { steps: 7200 });
+    assert.deepEqual(JSON.parse(steps.content[0].text), { date: "2026-12-13", steps: 7200, source: "assistant" });
+
+    const numbers = JSON.parse((await callTool(send, "get_daily_numbers", { from: "2026-12-13", to: "2026-12-13" })).content[0].text);
+    assert.deepEqual(numbers.days, [{ date: "2026-12-13", steps: 7200, stepsSource: "assistant", nutrition: { calories: 1000, proteinG: 52.5, carbsG: 125, fatG: 28.5, entryCount: 2 } }]);
+    assert.equal(numbers.targets.steps, 10_000);
+
+    const removed = await callTool(send, "delete_food_entry", { id: entry.id });
+    assert.notEqual(removed.isError, true, removed.content[0].text);
+    const entries = JSON.parse((await callTool(send, "get_food_entries", { date: "2026-12-13" })).content[0].text);
+    assert.deepEqual(entries.entries.map((item: { label: string }) => item.label), ["Salmon and rice"]);
+
+    const tooFar = await callTool(send, "set_steps", { date: "2026-12-20", steps: 1 });
+    assert.equal(tooFar.isError, true);
+    assert.equal(JSON.parse(tooFar.content[0].text).code, "DATE_OUT_OF_RANGE");
   } finally {
     delete process.env.TRAINING_LOG_TEST_TODAY;
   }

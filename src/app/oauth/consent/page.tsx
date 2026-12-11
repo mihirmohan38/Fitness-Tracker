@@ -93,8 +93,9 @@ export default async function ConsentPage({ searchParams }: { searchParams: Prom
       <section className={styles.section} aria-labelledby="can">
         <h2 id="can" className={styles.label}>It will be able to</h2>
         <ul className={styles.list}>
-          <li><strong>Read your training data.</strong> Your plan, week schedule, recorded workouts, sets, notes and weekly reviews.</li>
+          <li><strong>Read your training data.</strong> Your plan, week schedule, recorded workouts, sets, notes, weekly reviews, steps, food entries and daily targets.</li>
           <li><strong>Save training plans.</strong> A saved plan becomes your active plan. Training you have recorded is never changed.</li>
+          <li><strong>Record food, steps and daily targets.</strong> Add, correct and delete food entries with calorie and macro estimates, record your step count for a day, and set your daily targets.</li>
         </ul>
       </section>
 

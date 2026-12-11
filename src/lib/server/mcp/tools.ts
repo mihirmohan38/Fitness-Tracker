@@ -10,6 +10,9 @@ import { z } from "zod";
 import type { BlockOnePlan } from "@/data/block-1";
 import { addCalendarDays, assertIsoDate, calendarDayName, calendarDaysBetween } from "@/lib/week-schedule";
 
+import {
+  DAILY_LIMITS, entryCaloriesSchema, foodEntryIdSchema, foodLabelSchema, macroGramsSchema, stepsCountSchema, targetCaloriesSchema, targetMacroGramsSchema,
+} from "../daily-numbers/validation";
 import { PlanValidationError, validatePlan, WEEKDAYS } from "../plan-validation";
 import type * as runtimeTrainingData from "../runtime-training-data";
 import { planFormatText } from "./plan-format";
@@ -17,7 +20,8 @@ import { jsonResult, textResult } from "./results";
 
 /** The runtime functions the tools may call. Injected so tests can record calls. */
 export type McpRuntime = Pick<typeof runtimeTrainingData,
-  "getToday" | "getTodayDate" | "getWeekSchedule" | "getHistory" | "getWeeklyReport" | "getProgram" | "publishProgram">;
+  "getToday" | "getTodayDate" | "getWeekSchedule" | "getHistory" | "getWeeklyReport" | "getProgram" | "publishProgram"
+  | "getDailyNumbers" | "getFoodEntries" | "addFoodEntry" | "updateFoodEntry" | "deleteFoodEntry" | "setSteps" | "setTargets">;
 
 export interface McpTool<S extends z.ZodObject = z.ZodObject> {
   name: string;
@@ -33,6 +37,13 @@ const defineTool = <S extends z.ZodObject>(tool: McpTool<S>): McpTool => tool as
 const READ: McpTool["annotations"] = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 /** Saving the same plan twice changes nothing; recorded training is never rewritten. */
 const SAVE: McpTool["annotations"] = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false };
+
+/** Changes one day's numbers; repeating the call leaves the same state. */
+const RECORD: McpTool["annotations"] = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false };
+/** Each call adds an entry, so repeating it records the meal twice. */
+const LOG: McpTool["annotations"] = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
+/** Removes an entry. */
+const REMOVE: McpTool["annotations"] = { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false };
 
 const isValidDate = (value: string) => { try { assertIsoDate(value); return true; } catch { return false; } };
 const isoDate = () => z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "must be a YYYY-MM-DD date").refine(isValidDate, "must be a real calendar date");
@@ -172,8 +183,124 @@ const savePlan = defineTool({
   },
 });
 
+// ---------------------------------------------------------------------------
+// Daily numbers: steps, food and targets. See docs/DAILY-NUMBERS.md.
+// ---------------------------------------------------------------------------
+
+const writeDate = (what: string) => isoDate().describe(`The day ${what}, YYYY-MM-DD. Defaults to today in the plan's time zone. At most 1 day after today and 400 days before it.`).optional();
+const grams = (nutrient: string) => macroGramsSchema.describe(`${nutrient} in grams (0-${DAILY_LIMITS.maxEntryMacroGrams}, at most one decimal place). An estimate unless the person gave the number.`);
+const atLeastOne = (fields: string[]) => (args: Record<string, unknown>) => fields.some((field) => args[field] !== undefined);
+/** Only the fields the model gave, renamed from the tool's snake_case to the repository's names. */
+function given<T extends Record<string, unknown>>(args: T, names: Partial<Record<keyof T, string>>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(names).filter(([key]) => args[key] !== undefined).map(([key, name]) => [name, args[key]]));
+}
+const FOOD_FIELDS = { date: "date", label: "label", calories: "calories", protein_g: "proteinG", carbs_g: "carbsG", fat_g: "fatG" } as const;
+const TARGET_FIELDS = { steps: "steps", calories: "calories", protein_g: "proteinG", carbs_g: "carbsG", fat_g: "fatG" } as const;
+
+const getDailyNumbers = defineTool({
+  name: "get_daily_numbers",
+  title: "Get daily numbers",
+  description: "Get the person's daily numbers for 1 to 14 days: steps (and who recorded them: the person, an assistant, or their iPhone automation), food totals (calories, protein, carbs and fat summed from that day's entries, with the entry count) and their daily targets. Days with nothing recorded are returned with nulls; report them as not recorded, not as zero. Omit both dates for the 7 days ending today; give only `to` for the 7 days ending then.",
+  inputSchema: z.object({
+    from: isoDate().describe("First day, YYYY-MM-DD. Defaults to 6 days before `to`.").optional(),
+    to: isoDate().describe("Last day, YYYY-MM-DD, at most 13 days after `from`. Defaults to today.").optional(),
+  }).superRefine(({ from, to }, context) => {
+    if (!from || !to || !isValidDate(from) || !isValidDate(to)) return;
+    const span = calendarDaysBetween(from, to);
+    if (span < 0) context.addIssue({ code: "custom", message: "must not be before `from`", path: ["to"] });
+    if (span >= DAILY_LIMITS.maxRangeDays) context.addIssue({ code: "custom", message: `the period must be at most ${DAILY_LIMITS.maxRangeDays} days`, path: ["to"] });
+  }),
+  annotations: READ,
+  run: async ({ from, to }, profileId, runtime) => {
+    const end = to ?? await runtime.getTodayDate(profileId);
+    return jsonResult(await runtime.getDailyNumbers(profileId, { from: from ?? addCalendarDays(end, -6), to: end }));
+  },
+});
+
+const getFoodEntries = defineTool({
+  name: "get_food_entries",
+  title: "List a day's food",
+  description: "List the food entries logged on one day, oldest first, each with its `id`, label, calories and protein, carbs and fat in grams. Use the `id` with update_food_entry or delete_food_entry to correct an entry. Omit `date` for today in the plan's time zone.",
+  inputSchema: z.object({ date: isoDate().describe("The day, YYYY-MM-DD. Defaults to today.").optional() }),
+  annotations: READ,
+  run: async ({ date }, profileId, runtime) => {
+    const day = date ?? await runtime.getTodayDate(profileId);
+    return jsonResult({ date: day, entries: await runtime.getFoodEntries(profileId, day) });
+  },
+});
+
+const logFood = defineTool({
+  name: "log_food",
+  title: "Log food",
+  description: "Record one food entry for the person: a short label with calories and protein, carbs and fat in grams. Log one entry per meal or item as the person describes it. Estimate honestly from what they told you and say plainly that the numbers are estimates. Never invent meals the person did not mention, and never log food they only said they might eat. If you are unsure about the portion size, ask before logging. Returns the saved entry with its `id`. Calling it twice records the food twice.",
+  inputSchema: z.object({
+    date: writeDate("the food was eaten"),
+    label: foodLabelSchema.describe(`What was eaten, in the person's words, 1-${DAILY_LIMITS.maxLabelLength} characters, for example "Chicken burrito, large".`),
+    calories: entryCaloriesSchema.describe(`Calories (kcal), a whole number 0-${DAILY_LIMITS.maxEntryCalories}. An estimate unless the person gave the number.`),
+    protein_g: grams("Protein"),
+    carbs_g: grams("Carbohydrate"),
+    fat_g: grams("Fat"),
+  }).strict(),
+  annotations: LOG,
+  run: async (args, profileId, runtime) => jsonResult(await runtime.addFoodEntry(profileId, given(args, FOOD_FIELDS))),
+});
+
+const updateFoodEntry = defineTool({
+  name: "update_food_entry",
+  title: "Correct a food entry",
+  description: "Correct one food entry the person logged, by its `id` from get_food_entries or log_food: change only the fields given (date, label, calories, protein_g, carbs_g, fat_g). Use it when the person corrects a portion or a number. Returns the corrected entry.",
+  inputSchema: z.object({
+    id: foodEntryIdSchema.describe("The entry's id."),
+    date: writeDate("the food was eaten"),
+    label: foodLabelSchema.describe("New label.").optional(),
+    calories: entryCaloriesSchema.describe("New calories (kcal), a whole number.").optional(),
+    protein_g: grams("Protein").optional(),
+    carbs_g: grams("Carbohydrate").optional(),
+    fat_g: grams("Fat").optional(),
+  }).strict().refine(atLeastOne(Object.keys(FOOD_FIELDS)), "give at least one field to change"),
+  annotations: RECORD,
+  run: async ({ id, ...change }, profileId, runtime) => jsonResult(await runtime.updateFoodEntry(profileId, id, given(change, FOOD_FIELDS))),
+});
+
+const deleteFoodEntry = defineTool({
+  name: "delete_food_entry",
+  title: "Delete a food entry",
+  description: "Delete one food entry by its `id` from get_food_entries or log_food, for example one logged twice or by mistake. The day's totals change at once. Confirm with the person before deleting anything they did not ask you to remove.",
+  inputSchema: z.object({ id: foodEntryIdSchema.describe("The entry's id.") }).strict(),
+  annotations: REMOVE,
+  run: async ({ id }, profileId, runtime) => jsonResult(await runtime.deleteFoodEntry(profileId, id)),
+});
+
+const setSteps = defineTool({
+  name: "set_steps",
+  title: "Record steps",
+  description: "Record the person's step count for one day, as a number they told you. It replaces that day's count (it does not add to it). Their iPhone automation may also record steps each evening and replace this. Never guess a step count.",
+  inputSchema: z.object({
+    date: writeDate("the steps were walked"),
+    steps: stepsCountSchema.describe(`The day's total steps, a whole number 0-${DAILY_LIMITS.maxSteps}.`),
+  }).strict(),
+  annotations: RECORD,
+  run: async ({ date, steps }, profileId, runtime) => jsonResult(await runtime.setSteps(profileId, { ...(date ? { date } : {}), steps, source: "assistant" })),
+});
+
+const setDailyTargets = defineTool({
+  name: "set_daily_targets",
+  title: "Set daily targets",
+  description: "Save the person's daily targets: steps, calories, and protein, carbs and fat in grams. Only the targets given change; give a target as null to remove it. Confirm the exact numbers with the person before saving. Use the targets they choose: do not invent targets or give medical or dietary advice; suggest they ask a doctor or dietitian if they want one set for them. Returns all targets.",
+  inputSchema: z.object({
+    steps: stepsCountSchema.nullable().describe("Daily steps target, or null to remove it.").optional(),
+    calories: targetCaloriesSchema.nullable().describe(`Daily calories target (kcal, 0-${DAILY_LIMITS.maxTargetCalories}), or null to remove it.`).optional(),
+    protein_g: targetMacroGramsSchema.nullable().describe("Daily protein target in whole grams, or null to remove it.").optional(),
+    carbs_g: targetMacroGramsSchema.nullable().describe("Daily carbohydrate target in whole grams, or null to remove it.").optional(),
+    fat_g: targetMacroGramsSchema.nullable().describe("Daily fat target in whole grams, or null to remove it.").optional(),
+  }).strict().refine(atLeastOne(Object.keys(TARGET_FIELDS)), "give at least one target"),
+  annotations: RECORD,
+  run: async (args, profileId, runtime) => jsonResult(await runtime.setTargets(profileId, given(args, TARGET_FIELDS))),
+});
+
 export const mcpTools: readonly McpTool[] = [
   getToday, getWeekSchedule, getHistory, getTrainingDay, getWeeklyReport, getProgram, getPlanFormat, validatePlanTool, savePlan,
+  getDailyNumbers, getFoodEntries, logFood, updateFoodEntry, deleteFoodEntry, setSteps, setDailyTargets,
 ];
 
 export const MCP_TOOL_NAMES = mcpTools.map((tool) => tool.name);

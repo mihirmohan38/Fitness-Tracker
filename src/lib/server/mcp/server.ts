@@ -10,10 +10,13 @@ import { mcpTools, type McpRuntime, type McpTool } from "./tools";
 export const MCP_SERVER_INFO = { name: "training-log", version: "1.0.0" } as const;
 
 export const MCP_INSTRUCTIONS = [
-  "Training Log holds one person's training plan and the training they recorded in the Training Log app.",
-  "Use these tools to read their plan, schedule, history and weekly reviews, and to write and save new training plans.",
+  "Training Log holds one person's training plan, the training they recorded in the Training Log app, and a few daily numbers: steps, food entries with calories and macros, and their daily targets.",
+  "Use these tools to read their plan, schedule, history, weekly reviews and daily numbers; to write and save new training plans; and to record food, steps and targets when the person asks.",
   "All dates are YYYY-MM-DD calendar dates in the plan's time zone (the `timezone` in get_program); \"today\" means today in that zone.",
-  "Report only what the tools return: never invent, estimate or fill in workouts, sets, loads or notes that are not in the data.",
+  "Report only what the tools return: never invent, estimate or fill in workouts, sets, loads, notes, steps or meals that are not in the data or that the person did not describe.",
+  "Calories and macros you log from a description are estimates: say so, and ask about portion sizes when unsure.",
+  "A day with no recorded numbers is unknown, not zero.",
+  "This is not a food tracker or a medical service: do not give medical or dietary advice, and confirm targets with the person before saving them.",
   "Workouts are logged in the app, not through this server.",
   "Before save_plan, read get_plan_format, run validate_plan, and get the person's explicit confirmation.",
 ].join(" ");

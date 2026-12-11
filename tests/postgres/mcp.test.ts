@@ -9,6 +9,7 @@ import { handleMcpRequest } from "@/lib/server/mcp/http";
 import { createTrainingMcpHandler } from "@/lib/server/mcp/server";
 import { supabaseJwtVerifier, verifyAccessToken, type AccessTokenDependencies } from "@/lib/server/mcp/token";
 import type { McpRuntime } from "@/lib/server/mcp/tools";
+import * as dailyNumbers from "@/lib/server/daily-numbers/postgres";
 import * as productionData from "@/lib/server/production-data";
 import type { ProductionRootSql } from "@/lib/server/production-database";
 import { findProfileByAuthUser } from "@/lib/server/profiles";
@@ -57,6 +58,13 @@ function runtimeFor(sql: Sql): McpRuntime {
     getWeeklyReport: (userId, from, to) => productionData.getWeeklyReport(userId, from, to, { sql }),
     getProgram: (userId) => productionData.getProgram(userId, { sql }),
     publishProgram: (userId, input) => productionData.publishProgram(userId, input, { sql }),
+    getDailyNumbers: (userId, range) => dailyNumbers.getDailyNumbers(userId, range, { sql }),
+    getFoodEntries: (userId, date) => dailyNumbers.getFoodEntries(userId, date, { sql }),
+    addFoodEntry: (userId, input) => dailyNumbers.addFoodEntry(userId, input, { sql }),
+    updateFoodEntry: (userId, id, input) => dailyNumbers.updateFoodEntry(userId, id, input, { sql }),
+    deleteFoodEntry: (userId, id) => dailyNumbers.deleteFoodEntry(userId, id, { sql }),
+    setSteps: (userId, input) => dailyNumbers.setSteps(userId, input, { sql }),
+    setTargets: (userId, input) => dailyNumbers.setTargets(userId, input, { sql }),
   };
 }
 
@@ -111,6 +119,18 @@ test("each access token reads and saves only its own profile's plan", { skip: !h
       const week = await toolCall(send, other, "get_week_schedule", { weekStart: "2026-12-13" });
       assert.equal(week.isError, false, JSON.stringify(week.body));
       assert.equal(week.body.program.id, customPlanInput.id);
+
+      // Daily numbers: each token logs and corrects only its own profile's food.
+      const logged = await toolCall(send, other, "log_food", { date: "2026-12-13", label: "Toast", calories: 250, protein_g: 8, carbs_g: 40, fat_g: 6.5 });
+      assert.equal(logged.isError, false, JSON.stringify(logged.body));
+      const foodOwners = await sql<Array<{ user_id: string }>>`select user_id::text from food_entries`;
+      assert.deepEqual(foodOwners.map((row) => row.user_id), [OTHER_USER_ID]);
+      const ownersView = await toolCall(send, owner, "get_daily_numbers", { from: "2026-12-13", to: "2026-12-13" });
+      assert.equal(ownersView.body.days[0].nutrition, null);
+      const notTheirs = await toolCall(send, owner, "delete_food_entry", { id: logged.body.id });
+      assert.equal(notTheirs.isError, true);
+      assert.equal(notTheirs.body.code, "NOT_FOUND");
+      assert.equal((await toolCall(send, other, "get_food_entries", { date: "2026-12-13" })).body.entries.length, 1);
 
       const stranger = await send(await sign(STRANGER_AUTH), { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} });
       assert.equal(stranger.status, 401);

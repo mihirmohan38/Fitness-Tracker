@@ -59,18 +59,26 @@ async function refused(name: string, args: Record<string, unknown>): Promise<voi
   assert.deepEqual(calls, [], `${name} reached the repository with ${JSON.stringify(args)}`);
 }
 
-test("the server offers exactly the nine tools, and only save_plan writes", () => {
+/** Tools that write, and the one whose writes remove data. Every other tool is read-only. */
+const WRITING_TOOLS = ["save_plan", "log_food", "update_food_entry", "delete_food_entry", "set_steps", "set_daily_targets"];
+const DESTRUCTIVE_TOOLS = ["delete_food_entry"];
+/** Logging the same meal twice records two meals. */
+const NON_IDEMPOTENT_TOOLS = ["log_food"];
+
+test("the server offers exactly the sixteen tools, with honest annotations", () => {
   assert.deepEqual([...MCP_TOOL_NAMES].sort(), [
+    "delete_food_entry", "get_daily_numbers", "get_food_entries",
     "get_history", "get_plan_format", "get_program", "get_today", "get_training_day",
-    "get_week_schedule", "get_weekly_report", "save_plan", "validate_plan",
+    "get_week_schedule", "get_weekly_report", "log_food", "save_plan", "set_daily_targets", "set_steps",
+    "update_food_entry", "validate_plan",
   ]);
   assert.deepEqual(mcpTools.map((candidate) => candidate.name), [...MCP_TOOL_NAMES]);
   for (const candidate of mcpTools) {
     assert.ok(candidate.description.length > 80, `${candidate.name} needs a description a model can act on`);
-    assert.equal(candidate.annotations.destructiveHint, false, candidate.name);
+    assert.equal(candidate.annotations.destructiveHint, DESTRUCTIVE_TOOLS.includes(candidate.name), candidate.name);
     assert.equal(candidate.annotations.openWorldHint, false, candidate.name);
-    assert.equal(candidate.annotations.idempotentHint, true, candidate.name);
-    assert.equal(candidate.annotations.readOnlyHint, candidate.name !== "save_plan", candidate.name);
+    assert.equal(candidate.annotations.idempotentHint, !NON_IDEMPOTENT_TOOLS.includes(candidate.name), candidate.name);
+    assert.equal(candidate.annotations.readOnlyHint, !WRITING_TOOLS.includes(candidate.name), candidate.name);
   }
 });
 
