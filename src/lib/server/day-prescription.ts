@@ -94,9 +94,14 @@ export function parseDayWorkoutPrescription(value: unknown): DayWorkoutPrescript
   return structuredClone(parsed);
 }
 
+/** Keys of the workouts a stored one-day edit puts on its date; empty when the date has no edit. */
+export function dayEditKeys(stored: unknown): string[] {
+  return parseDayWorkoutPrescription(stored)?.slots.map((slot) => slot.effective.key) ?? [];
+}
+
 export function programWorkoutLibrary(plan: BlockOnePlan): WorkoutLibraryEntry[] {
   const byKey = new Map<string, WorkoutLibraryEntry>();
-  for (const block of [...Object.values(plan.schedule).flat(), ...(plan.rotations ? plan.rotations.flatMap((rotation) => rotation.variants) : plan.lowerVariants ?? [])]) {
+  for (const block of [...Object.values(plan.schedule).flat(), ...(plan.rotations ? plan.rotations.flatMap((rotation) => rotation.variants) : plan.lowerVariants ?? []), ...(plan.queue ?? [])]) {
     if (!ELIGIBLE_KINDS.has(block.kind)) continue;
     const snapshot = cloneBlock(block);
     const existing = byKey.get(snapshot.key);

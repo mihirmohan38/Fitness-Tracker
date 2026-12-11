@@ -62,6 +62,7 @@ function planSummary(plan: BlockOnePlan) {
     workoutsByDay: Object.fromEntries(WEEKDAYS.map((day) => [day, (plan.schedule[day] ?? []).map((block) => block.key)])),
     swappableDays: WEEKDAYS.filter((day) => plan.movement?.[day]?.length),
     rotations: (plan.rotations ?? []).map((rotation) => ({ day: rotation.day, variants: rotation.variants.map((block) => block.key) })),
+    ...(plan.queue ? { queue: plan.queue.map((block) => block.key) } : {}),
   };
 }
 
@@ -158,7 +159,7 @@ const getPlanFormat = defineTool({
 const validatePlanTool = defineTool({
   name: "validate_plan",
   title: "Check a plan",
-  description: "Check a training plan against every rule save_plan enforces, without saving anything. Returns `{ valid: true, summary }` with the workouts on each weekday, the swappable days and the rotations, or `{ valid: false, issues }` listing every problem. Fix every issue and validate again before saving.",
+  description: "Check a training plan against every rule save_plan enforces, without saving anything. Returns `{ valid: true, summary }` with the workouts on each weekday, the swappable days, the rotations and, for a queue plan, the queue in order, or `{ valid: false, issues }` listing every problem. Fix every issue and validate again before saving.",
   inputSchema: z.object({ plan: planObject }),
   annotations: READ,
   run: async ({ plan }) => {

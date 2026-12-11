@@ -4,11 +4,16 @@ import test from "node:test";
 import postgres, { type Sql } from "postgres";
 
 import { publishProductionProgram } from "@/db/production-seed";
-import { adjustWeek, getHistory, getProgram, getToday, getWeekSchedule, mutateBlock, publishProgram } from "@/lib/server/production-data";
+import { adjustWeek, getBlock, getExport, getHistory, getProgram, getToday, getWeekSchedule, getWeeklyReport, mutateBlock, mutateDayWorkouts, publishProgram } from "@/lib/server/production-data";
 
 import { customPlanInput } from "../fixtures/custom-plan";
 import {
+  aCompletedQueueWorkoutEndsTheDayAndTheNextDayMovesOn,
   aDayOnAnotherPlanCannotBeSwappedOrUndone,
+  aPastQueueDayKeepsItsWorkoutAfterLaterCompletions,
+  aQueueShowsTheNextWorkoutTodayAndNothingOnUntrainedPastDays,
+  choosingADifferentQueueWorkoutFollowsLongestSinceDone,
+  switchingBetweenWeeklyAndQueuePlansKeepsRecordedDays,
   aFixedRotationDayShowsTheSameVariantInTheWeekAndToday,
   aPlanReadFromTheAppCanBeSavedAgain,
   aRevisionStartingLaterKeepsEarlierDaysOnTheOldPlan,
@@ -29,6 +34,13 @@ const repositoryFor = (sql: Sql, userId: string): PlanRepository => ({
   week: (weekStart) => getWeekSchedule(userId, weekStart, { sql }),
   adjust: (input) => adjustWeek(userId, input, { sql }),
   history: () => getHistory(userId, {}, { sql }),
+  editDay: (date, input) => mutateDayWorkouts(userId, date, input, { sql }),
+  block: (blockId) => getBlock(userId, blockId, { sql }),
+  report: (from, to) => getWeeklyReport(userId, from, to, { sql }),
+  exportDay: async (date) => {
+    const day = (await getExport(userId, { sql })).days.find((item) => item.date === date);
+    return day ? { blockKeys: day.blocks.map((block) => String((block as { block_key?: unknown }).block_key)).sort(), workoutPrescription: day.workoutPrescription } : null;
+  },
 });
 
 /** A new profile with no plan, next to the owner who has Block 1. */
@@ -56,6 +68,11 @@ test("a fixed rotation day shows the same variant in the week and on Today", opt
 test("a revision starting later keeps earlier days on the old plan", options, () => scenario(aRevisionStartingLaterKeepsEarlierDaysOnTheOldPlan));
 test("a day on another plan cannot be swapped or undone", options, () => scenario(aDayOnAnotherPlanCannotBeSwappedOrUndone));
 test("a plan read from the app can be saved again", options, () => scenario(aPlanReadFromTheAppCanBeSavedAgain));
+test("a queue shows the next workout today and nothing on untrained past days", options, () => scenario(aQueueShowsTheNextWorkoutTodayAndNothingOnUntrainedPastDays));
+test("a completed queue workout ends the day and the next day moves on", options, () => scenario(aCompletedQueueWorkoutEndsTheDayAndTheNextDayMovesOn));
+test("choosing a different queue workout follows longest since done", options, () => scenario(choosingADifferentQueueWorkoutFollowsLongestSinceDone));
+test("a past queue day keeps its workout after later completions", options, () => scenario(aPastQueueDayKeepsItsWorkoutAfterLaterCompletions));
+test("switching between weekly and queue plans keeps recorded days", options, () => scenario(switchingBetweenWeeklyAndQueuePlansKeepsRecordedDays));
 
 /**
  * The test driver stores a text parameter cast to jsonb as a JSON string
@@ -94,7 +111,7 @@ test("today follows the plan's time zone and is read without writing", options, 
   await withIsolatedPostgres(async ({ sql }) => {
     await publishProductionProgram(sql, TEST_USER_ID);
     await createProfile(sql, OTHER_USER_ID, "other@example.test");
-    const { getTodayDate } = await import("@/lib/server/production-data");
+    const { getPlanTimeZone, getTodayDate } = await import("@/lib/server/production-data");
     const { planToday } = await import("@/lib/week-schedule");
     // 2026-12-14 02:00 in Singapore is still 2026-12-13 in Chicago.
     const instant = new Date("2026-12-13T18:00:00Z");
@@ -110,6 +127,22 @@ test("today follows the plan's time zone and is read without writing", options, 
     assert.equal(await getTodayDate(OTHER_USER_ID, { sql, onQuery: (label) => labels.push(label) }), expected("Asia/Singapore"));
     assert.deepEqual(labels, ["program"]);
     assert.equal(await getTodayDate(TEST_USER_ID, { sql }), expected("America/Chicago"), "Block 1 keeps Chicago");
+
+    // Pages read only the zone; the browser takes today from its own clock in it.
+    const programsNow = async () => JSON.stringify(await sql`select user_id,id,active,plan_json from programs order by user_id,id`);
+    const before = await programsNow();
+    assert.equal(await getPlanTimeZone("00000000-0000-4000-8000-0000000000ff", { sql }), "America/Chicago", "no plan: default zone");
+    const zoneLabels: string[] = [];
+    assert.equal(await getPlanTimeZone(OTHER_USER_ID, { sql, onQuery: (label) => zoneLabels.push(label) }), "Asia/Singapore");
+    assert.deepEqual(zoneLabels, ["program"]);
+    assert.equal(await getPlanTimeZone(TEST_USER_ID, { sql }), "America/Chicago", "Block 1 keeps Chicago; a profile never reads another's plan");
+    assert.equal(await programsNow(), before, "reading the zone writes nothing");
+
+    // An older row stored as a JSON string scalar reads the same.
+    await sql`update programs set plan_json = to_jsonb(plan_json::text) where user_id=${OTHER_USER_ID}::uuid and active`;
+    assert.deepEqual((await sql`select jsonb_typeof(plan_json) as kind from programs where user_id=${OTHER_USER_ID}::uuid and active`).map((row) => row.kind), ["string"]);
+    assert.equal(await getPlanTimeZone(OTHER_USER_ID, { sql }), "Asia/Singapore");
+    assert.equal(await getTodayDate(OTHER_USER_ID, { sql }), expected("Asia/Singapore"));
   });
 });
 

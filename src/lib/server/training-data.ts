@@ -7,7 +7,7 @@ import { getDatabase, type TrainingDatabase } from "@/db/client";
 import { activities, blocks, days, programs, sets, weekAdjustments, type ActivityRow, type BlockRow, type SetRow } from "@/db/schema";
 import { applySessionOperation, createSessionPrescription, parseSessionPrescription, programExerciseLibrary, requiredSessionChangesComplete, snapshotActivity, WorkoutConflictError, PrescriptionValidationError } from "./session-prescription";
 import { assembleExerciseMemory, baselineFromEvidence } from "./exercise-memory";
-import { applyDayWorkoutOperation, createDayWorkoutPrescription, parseDayWorkoutPrescription, programWorkoutLibrary, resolvedDaySlots } from "./day-prescription";
+import { applyDayWorkoutOperation, createDayWorkoutPrescription, dayEditKeys, parseDayWorkoutPrescription, programWorkoutLibrary, resolvedDaySlots } from "./day-prescription";
 import type { SessionPrescriptionInput, SessionPrescriptionResponse, SessionPrescriptionSnapshot } from "@/lib/contracts";
 import type {
   ActivityEntry,
@@ -39,12 +39,21 @@ import { BeforeProgramStartError, NoActiveProgramError, PlanConflictError, Stale
 import { validatePlan } from "@/lib/server/plan-validation";
 import {
   addCalendarDays,
+  anchoredReason,
   assertIsoDate,
+  isOpenQueuePreview,
+  isQueuePlan,
+  QUEUE_PLAN_SWAP,
+  queueKeys,
+  queueWeekDay,
+  type QueueDay,
+  type RotationCompletion,
   assertProgramWeek,
   bundleBlocks,
   calendarDayName,
   calendarDaysBetween,
   planToday,
+  DEFAULT_TIME_ZONE,
   compactMapping,
   dateBoundBlocks,
   expandedMapping,
@@ -142,6 +151,27 @@ function rotationVariantForDate(db: TrainingDatabase, plan: BlockOnePlan, origin
   return rotation.keys[Number(completed) % rotation.keys.length];
 }
 
+/** Every completed workout with one of the plan's queue keys: the history a queue plan's next-up comes from. */
+function queueCompletions(db: TrainingDatabase, plan: BlockOnePlan): RotationCompletion[] {
+  const keys = queueKeys(plan);
+  if (!keys.length) return [];
+  return db.select({ date: days.date, blockKey: blocks.blockKey }).from(blocks).innerJoin(days, eq(days.id, blocks.dayId))
+    .where(and(eq(blocks.status, "complete"), inArray(blocks.blockKey, keys))).all();
+}
+
+/** Workout keys a date holds: its stored blocks, whatever their status, and its one-day edit's workouts. */
+function storedKeysForDate(db: TrainingDatabase, date: string): string[] {
+  const stored = db.select({ key: blocks.blockKey }).from(blocks).innerJoin(days, eq(days.id, blocks.dayId)).where(eq(days.date, date)).all().map((row) => row.key);
+  const edit = db.select({ json: days.workoutPrescriptionJson }).from(days).where(eq(days.date, date)).get()?.json;
+  return [...stored, ...dayEditKeys(edit)];
+}
+
+/** What a queue plan needs to resolve `date`; undefined for a weekly plan. */
+function queueDayFor(db: TrainingDatabase, plan: BlockOnePlan, date: string): QueueDay | undefined {
+  if (!isQueuePlan(plan)) return undefined;
+  return { today: planToday(plan), storedKeys: storedKeysForDate(db, date), completions: queueCompletions(db, plan) };
+}
+
 function readMapping(db: TrainingDatabase, plan: BlockOnePlan, weekStart: string): { mapping: WeekMapping; previous: WeekMapping | null; revision: number } {
   const row = db.select().from(weekAdjustments).where(and(eq(weekAdjustments.programId, plan.id), eq(weekAdjustments.weekStart, weekStart))).get();
   return row
@@ -155,7 +185,7 @@ function resolvedPlan(db: TrainingDatabase, plan: BlockOnePlan, date: string, ma
   const origin = movableDates(weekStart, plan).includes(date) ? originForDate(weekStart, date, saved, plan) : null;
   const lowerDate = origin?.originDate ?? date;
   const lower = origin?.lowerVariant ?? pinnedLowerVariant(plan, lowerDate) ?? rotationVariantForDate(db, plan, lowerDate);
-  return resolvedBlocksForDate(weekStart, date, saved, lower, plan);
+  return resolvedBlocksForDate(weekStart, date, saved, lower, plan, queueDayFor(db, plan, date));
 }
 
 function pristineBlock(db: TrainingDatabase, block: BlockRow): boolean {
@@ -164,7 +194,13 @@ function pristineBlock(db: TrainingDatabase, block: BlockRow): boolean {
   return !db.select({ id: activities.id }).from(activities).where(eq(activities.blockId, block.id)).limit(1).get();
 }
 
-function reconcileDay(db: TrainingDatabase, plan: BlockOnePlan, date: string, mapping: WeekMapping): { id: string; plannedBlocks: PlanBlock[] } {
+/**
+ * Stores the date's planned blocks. A queue workout is stored only when it is
+ * the one being acted on (`materializeKey`): a stored queue workout fixes what
+ * the date shows, so starting the day's fixed Mobility must not also pin the
+ * next-up workout to a day on which it may never be trained.
+ */
+function reconcileDay(db: TrainingDatabase, plan: BlockOnePlan, date: string, mapping: WeekMapping, materializeKey?: string): { id: string; plannedBlocks: PlanBlock[] } {
   const id = `day_${date}`;
   db.insert(days).values({ id, date, programId: plan.id }).onConflictDoNothing().run();
   const resolved = resolvedPlan(db, plan, date, mapping);
@@ -175,7 +211,9 @@ function reconcileDay(db: TrainingDatabase, plan: BlockOnePlan, date: string, ma
     if (!pristineBlock(db, existing)) throw new Error("Training already started or recorded.");
     db.delete(blocks).where(eq(blocks.id, existing.id)).run();
   }
+  const queued = new Set(queueKeys(plan));
   for (const item of resolved) {
+    if (queued.has(item.block.key) && item.block.key !== materializeKey) continue;
     const existing = db.select().from(blocks).where(and(eq(blocks.dayId, id), eq(blocks.blockKey, item.block.key))).get();
     if (existing) continue;
     db.insert(blocks).values({
@@ -188,14 +226,14 @@ function reconcileDay(db: TrainingDatabase, plan: BlockOnePlan, date: string, ma
   return { id, plannedBlocks: resolved.map((item) => item.block) };
 }
 
-function ensureDayInside(db: TrainingDatabase, date: string): { id: string; plan: BlockOnePlan; plannedBlocks: PlanBlock[] } {
+function ensureDayInside(db: TrainingDatabase, date: string, materializeKey?: string): { id: string; plan: BlockOnePlan; plannedBlocks: PlanBlock[] } {
   assertDate(date);
   const plan = planForDate(db, date);
   const offset = daysBetween(plan.startsOn, date);
   if (offset < 0) throw new BeforeProgramStartError();
   const weekStart = weekStartForDate(plan, date);
   db.insert(weekAdjustments).values({ programId: plan.id, weekStart, mappingJson: "{}", revision: 0, updatedAt: new Date().toISOString() }).onConflictDoNothing().run();
-  const result = reconcileDay(db, plan, date, readMapping(db, plan, weekStart).mapping);
+  const result = reconcileDay(db, plan, date, readMapping(db, plan, weekStart).mapping, materializeKey);
   return { ...result, plan };
 }
 
@@ -239,7 +277,9 @@ function storedDayPrescription(db: TrainingDatabase, date: string): { prescripti
 
 function slotSchedule(db: TrainingDatabase, plan: BlockOnePlan, date: string, slot: DayWorkoutSlot): ResolvedPlanBlock {
   const defaultResolved = preserveLowerIdentity(resolvedPlan(db, plan, date), plan, slot.original ? [slot.original.key] : []);
-  const original = slot.original ? defaultResolved.find((item) => item.block.key === slot.original!.key) : null;
+  // A queue day resolves to the workout it holds, which after a change is the chosen one rather than the original.
+  const original = (slot.original ? defaultResolved.find((item) => item.block.key === slot.original!.key) : null)
+    ?? defaultResolved.find((item) => item.block.key === slot.effective.key);
   return {
     block: slot.effective as PlanBlock,
     plannedDate: original?.plannedDate ?? date,
@@ -454,8 +494,8 @@ export function getBlock(blockId: string, suppliedDb?: TrainingDatabase): { bloc
   const originDate = movableDates(weekStart, plan).includes(found.date) ? originForDate(weekStart, found.date, mapping, plan).originDate : found.date;
   const lower = planRotations(plan).some((rotation) => rotation.keys.includes(row.blockKey)) ? row.blockKey : rotationVariantForDate(db, plan, originDate);
   const daySlot = parseDayWorkoutPrescription(found.dayPrescriptionJson)?.slots.find((item) => item.effective.key === row.blockKey);
-  const defaultResolved = preserveLowerIdentity(resolvedBlocksForDate(weekStart, found.date, mapping, lower, plan), plan, [daySlot?.original?.key ?? row.blockKey]);
-  const originalSchedule = daySlot?.original ? defaultResolved.find((item) => item.block.key === daySlot.original!.key) : null;
+  const defaultResolved = preserveLowerIdentity(resolvedBlocksForDate(weekStart, found.date, mapping, lower, plan, queueDayFor(db, plan, found.date)), plan, [daySlot?.original?.key ?? row.blockKey]);
+  const originalSchedule = daySlot ? (daySlot.original ? defaultResolved.find((item) => item.block.key === daySlot.original!.key) : null) ?? defaultResolved.find((item) => item.block.key === daySlot.effective.key) : null;
   const resolved = daySlot
     ? { block: daySlot.effective as PlanBlock, plannedDate: originalSchedule?.plannedDate ?? found.date, scheduledDate: found.date, role: originalSchedule?.role ?? "movable_bundle" as const }
     : defaultResolved.find((item) => item.block.key === row.blockKey);
@@ -538,12 +578,6 @@ function removeMovableBundle(db: TrainingDatabase, date: string, mapping: WeekMa
   }
 }
 
-function anchoredReason(key: string): "daily" | "fixed_event" | "linked_check_in" {
-  if (key === "flexibility") return "daily";
-  if (key === "knee_checkin_from_tuesday") return "linked_check_in";
-  return "fixed_event";
-}
-
 function weekSchedule(
   db: TrainingDatabase,
   plan: BlockOnePlan,
@@ -552,6 +586,12 @@ function weekSchedule(
   today: string,
 ): WeekScheduleResponse {
   assertProgramWeek(plan, weekStart);
+  if (isQueuePlan(plan)) {
+    const completions = queueCompletions(db, plan);
+    const queueDays = Array.from({ length: 7 }, (_, offset) => addDays(weekStart, offset))
+      .map((date) => queueWeekDay(plan, date, { today, storedKeys: storedKeysForDate(db, date), completions }));
+    return { program: programSummary(plan, weekStart), weekStart, weekEnd: addDays(weekStart, 6), today, revision: state.revision, days: queueDays, undo: null };
+  }
   const movable = new Set(movableDates(weekStart, plan));
   const editedDates = new Set(db.select({ date: days.date }).from(days)
     .where(and(gte(days.date, weekStart), lte(days.date, addDays(weekStart, 6)), sql`${days.workoutPrescriptionJson} is not null`))
@@ -657,11 +697,16 @@ function defaultToday(suppliedDb?: TrainingDatabase): string {
   return planToday(row ? parseJson<BlockOnePlan>(row.planJson, blockOnePlan) : null);
 }
 
-/** Read-only: today's date for the active plan. */
-export function getTodayDate(suppliedDb?: TrainingDatabase): string {
+/** Read-only: the active plan's time zone, or Chicago when there is no plan or it names none. Pages pass it to the browser. */
+export function getPlanTimeZone(suppliedDb?: TrainingDatabase): string {
   const row = readyDb(suppliedDb).select({ planJson: programs.planJson }).from(programs).where(eq(programs.active, true)).get();
-  // The real clock, not the TRAINING_LOG_TEST_TODAY pin: this is the date a person's device shows, used to pick the page to open.
-  return planToday(row ? parseJson<BlockOnePlan>(row.planJson, blockOnePlan) : null, new Date());
+  return (row ? parseJson<BlockOnePlan>(row.planJson, blockOnePlan).timezone : undefined) || DEFAULT_TIME_ZONE;
+}
+
+/** Read-only: today's date for the active plan, for MCP tools given no date. */
+export function getTodayDate(suppliedDb?: TrainingDatabase): string {
+  // The real clock, not the TRAINING_LOG_TEST_TODAY pin: this is the date a person's device shows.
+  return planToday({ timezone: getPlanTimeZone(suppliedDb) }, new Date());
 }
 
 export function getWeekSchedule(weekStart: string, suppliedDb?: TrainingDatabase, today = defaultToday(suppliedDb)): WeekScheduleResponse {
@@ -682,6 +727,7 @@ export function adjustWeek(
   let changedDates: [string, string] | null = null;
   db.$client.transaction(() => {
     const plan = activePlan(db);
+    if (isQueuePlan(plan)) throw new Error(QUEUE_PLAN_SWAP);
     assertProgramWeek(plan, input.weekStart);
     db.insert(weekAdjustments).values({
       programId: plan.id,
@@ -799,8 +845,10 @@ export function mutateDayWorkouts(
       const deleted = db.delete(blocks).where(eq(blocks.id, existing.id)).run();
       if (deleted.changes !== 1) throw new StaleDayError();
     }
+    // A queue workout chosen for the date lives in the edit until it is started; a stored row would outlast a restore.
+    const queued = new Set(queueKeys(plan));
     for (const key of nextKeys) {
-      if (currentKeys.has(key) || existingRows.has(key)) continue;
+      if (currentKeys.has(key) || existingRows.has(key) || queued.has(key)) continue;
       db.insert(blocks).values({ id: virtualBlockId(date, key), dayId, blockKey: key, status: "not_started" }).run();
     }
 
@@ -833,7 +881,7 @@ function materializeBlockForMutation(db: TrainingDatabase, blockId: string): { b
   } else {
     const resolved = resolvedPlan(db, plan, reference.date);
     if (!resolved.some((item) => item.block.key === reference.blockKey)) throw new Error("Block not found.");
-    ensureDayInside(db, reference.date);
+    ensureDayInside(db, reference.date, reference.blockKey);
   }
   const materialized = db.select({ block: blocks, date: days.date })
     .from(blocks)
@@ -1043,7 +1091,11 @@ export function getWeeklyReport(from: string, to: string, suppliedDb?: TrainingD
   const requestedDates = Array.from({ length: count + 1 }, (_, index) => addDays(from, index));
   const sessions = requestedDates
     .filter((date) => storedDates.has(date) || Boolean(activeRow && date >= plan.startsOn))
-    .map((date) => historyDay(db, date));
+    .map((date) => historyDay(db, date))
+    .map((session) => {
+      const sessionPlan = planForDate(db, session.date);
+      return { ...session, blocks: session.blocks.filter((block) => !isOpenQueuePreview(sessionPlan, session.date, planToday(sessionPlan), block)) };
+    });
   const summary: WeeklyReportResponse["requiredSummary"] = { not_started: 0, in_progress: 0, complete: 0, partial: 0, skipped: 0, replaced: 0, total: 0 };
   const missingCalibrationFields: WeeklyReportResponse["missingCalibrationFields"] = [];
   const symptomNotes: WeeklyReportResponse["symptomNotes"] = [];

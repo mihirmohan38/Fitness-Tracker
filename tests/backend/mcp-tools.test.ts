@@ -13,6 +13,7 @@ import { MCP_TOOL_NAMES, mcpTools, type McpRuntime } from "@/lib/server/mcp/tool
 import { PlanValidationError } from "@/lib/server/plan-validation";
 
 import { customPlanInput } from "../fixtures/custom-plan";
+import { queuePlanInput } from "../fixtures/queue-plan";
 
 const PROFILE = "11111111-1111-4111-8111-111111111111";
 const TODAY = "2026-12-16"; // a Wednesday
@@ -187,6 +188,9 @@ test("validate_plan reports issues or a summary and never touches the repository
     swappableDays: ["monday", "wednesday", "friday"],
     rotations: [{ day: "wednesday", variants: ["pull_heavy", "pull_volume", "pull_speed"] }],
   });
+  const queue = json(await call("validate_plan", { plan: queuePlanInput }, runtime));
+  assert.deepEqual(queue.summary.queue, ["push", "pull", "legs"], "a queue plan's summary lists its queue in order");
+  assert.deepEqual(queue.summary.swappableDays, []);
   assert.deepEqual(calls, []);
   await refused("validate_plan", {});
   await refused("validate_plan", { plan: "not an object" });

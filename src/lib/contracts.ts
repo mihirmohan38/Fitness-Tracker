@@ -412,8 +412,18 @@ export interface WeekScheduleDay {
     reason: "daily" | "fixed_event" | "linked_check_in";
   }>;
   canSwap: boolean;
-  /** `other_plan`: the date is stored under, or follows, a plan other than the one shown. */
-  unavailableReason: null | "past_or_today" | "fixed_day" | "day_edited" | "bundle_started" | "other_plan";
+  /**
+   * `other_plan`: the date is stored under, or follows, a plan other than the one shown.
+   * `queue_plan`: the plan shown is a queue plan, which has no swaps.
+   */
+  unavailableReason: null | "past_or_today" | "fixed_day" | "day_edited" | "bundle_started" | "other_plan" | "queue_plan";
+  /**
+   * Queue plans only: what the queue gives this date. `stored`: workouts the
+   * date already holds; `next`: today's next-up workout; `open`: a later date,
+   * filled when it arrives (`blocks` is empty); `none`: a past date with no
+   * queue workout, which is not a miss.
+   */
+  queue?: { status: "stored" | "next" | "open" | "none"; blocks: Array<{ key: string; name: string; required: boolean }> };
 }
 
 export interface WeekScheduleResponse {

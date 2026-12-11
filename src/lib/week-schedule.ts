@@ -7,6 +7,7 @@ import {
   type MovableDayName,
   type PlanBlock,
 } from "@/data/block-1";
+import type { WeekScheduleDay } from "@/lib/contracts";
 
 /** Key of the workout chosen from a rotation. Named for the original Lower A / Lower B rotation. */
 export type LowerVariant = string;
@@ -146,6 +147,13 @@ export function allMovableKeys(plan?: BlockOnePlan): string[] {
   return [...new Set(DAY_NAMES.flatMap((name) => movableKeys(plan, name)))];
 }
 
+/** Why a fixed workout cannot move. The labels are still keyed to Block 1 workout keys. */
+export function anchoredReason(key: string): "daily" | "fixed_event" | "linked_check_in" {
+  if (key === "flexibility") return "daily";
+  if (key === "knee_checkin_from_tuesday") return "linked_check_in";
+  return "fixed_event";
+}
+
 export function movableDates(weekStart: string, plan?: BlockOnePlan): string[] {
   return DAY_NAMES.flatMap((name, offset) => movableKeys(plan, name).length ? [addCalendarDays(weekStart, offset)] : []);
 }
@@ -254,6 +262,7 @@ export function resolvedBlocksForDate(
   mapping: WeekMapping,
   unresolvedVariant: LowerVariant | null | undefined,
   plan?: BlockOnePlan,
+  queueDay?: QueueDay,
 ): ResolvedPlanBlock[] {
   const isMovable = movableDates(weekStart, plan).includes(scheduledDate);
   const origin = isMovable ? originForDate(weekStart, scheduledDate, mapping, plan) : null;
@@ -263,7 +272,12 @@ export function resolvedBlocksForDate(
     : [];
   // A stored plan may list a key as movable on one day and fixed on another; the date can hold it only once.
   const moved = new Set(movable.map((item) => item.block.key));
-  return [...movable, ...dateBoundBlocks(scheduledDate, plan, isMovable ? undefined : unresolvedVariant).filter((item) => !moved.has(item.block.key))];
+  const scheduled = [...movable, ...dateBoundBlocks(scheduledDate, plan, isMovable ? undefined : unresolvedVariant).filter((item) => !moved.has(item.block.key))];
+  if (!plan || !isQueuePlan(plan)) return scheduled;
+  if (!queueDay) throw new Error("A queue plan needs the date's stored workouts and completions to resolve it.");
+  // The queue workout comes first; the weekday's fixed workouts follow it.
+  const queued = queueBlocksForDate(plan, scheduledDate, queueDay).map((block) => ({ block, plannedDate: scheduledDate, scheduledDate, role: "date_bound" as const }));
+  return [...queued, ...scheduled];
 }
 
 export function mappingChangedDates(weekStart: string, left: WeekMapping, right: WeekMapping, plan?: BlockOnePlan): [string, string] {
@@ -272,4 +286,106 @@ export function mappingChangedDates(weekStart: string, left: WeekMapping, right:
   const changed = movableDates(weekStart, plan).filter((date) => JSON.stringify(a[date]) !== JSON.stringify(b[date]));
   if (changed.length !== 2) throw new Error("Stored Undo mapping is invalid.");
   return [changed[0], changed[1]];
+}
+
+// ---------------------------------------------------------------------------
+// Queue plans: an ordered list of workouts with no fixed weekday.
+// ---------------------------------------------------------------------------
+
+/** Refusal for a week swap on a queue plan. Worded so the API answers 400. */
+export const QUEUE_PLAN_SWAP = "This is a queue plan: its workouts have no fixed days, so days cannot be swapped.";
+
+/** A queue plan's workouts in list order; empty for a weekly plan. */
+export function planQueue(plan?: Pick<BlockOnePlan, "queue"> | null): PlanBlock[] {
+  return plan?.queue ?? [];
+}
+
+export function isQueuePlan(plan?: Pick<BlockOnePlan, "queue"> | null): boolean {
+  return planQueue(plan).length > 0;
+}
+
+export function queueKeys(plan?: Pick<BlockOnePlan, "queue"> | null): string[] {
+  return planQueue(plan).map((block) => block.key);
+}
+
+/**
+ * What a queue plan needs to resolve one date: today in the plan's time zone,
+ * the workout keys the date already holds (its stored blocks, whatever their
+ * status, plus the workouts of its one-day edit), and completed workouts.
+ */
+export interface QueueDay {
+  today: string;
+  storedKeys: readonly string[];
+  completions: readonly RotationCompletion[];
+}
+
+/**
+ * The queue workout due on `date`, from completions dated strictly before it:
+ * workouts never completed come first, in list order; otherwise the one whose
+ * most recent completion is oldest; ties go to the earlier one in the list.
+ * Callers pass only `complete` workouts, so partial and skipped ones never count.
+ */
+export function nextQueueWorkout(queue: readonly PlanBlock[], date: string, completions: readonly RotationCompletion[]): PlanBlock | null {
+  if (!queue.length) return null;
+  const lastDone = new Map<string, string>();
+  for (const item of completions) {
+    if (item.date < date && item.date > (lastDone.get(item.blockKey) ?? "")) lastDone.set(item.blockKey, item.date);
+  }
+  // "" (never done) sorts before every date; a strict comparison keeps the earlier workout on a tie.
+  return queue.reduce((chosen, block) => (lastDone.get(block.key) ?? "") < (lastDone.get(chosen.key) ?? "") ? block : chosen);
+}
+
+/**
+ * What the queue gives a date. `stored`: workouts the date already holds;
+ * `none`: a past date with none (an untrained day is not a miss); `next`:
+ * today's next-up workout; `open`: a later date, shown the workout that would
+ * be next if nothing changes before it.
+ */
+export function queueDayFor(plan: BlockOnePlan, date: string, day: QueueDay): { status: "stored" | "none" | "next" | "open"; blocks: PlanBlock[] } {
+  const queue = planQueue(plan);
+  const stored = new Set(day.storedKeys);
+  const kept = queue.filter((block) => stored.has(block.key));
+  if (kept.length) return { status: "stored", blocks: kept };
+  if (date < day.today) return { status: "none", blocks: [] };
+  const next = nextQueueWorkout(queue, date, day.completions);
+  return { status: date === day.today ? "next" : "open", blocks: next ? [next] : [] };
+}
+
+/** The queue workouts a date shows, in queue order. */
+export function queueBlocksForDate(plan: BlockOnePlan, date: string, day: QueueDay): PlanBlock[] {
+  return queueDayFor(plan, date, day).blocks;
+}
+
+/**
+ * One day of a queue plan's week. No day can be swapped. A later date is shown
+ * open rather than claiming the same next-up workout as every other day.
+ */
+export function queueWeekDay(plan: BlockOnePlan, date: string, day: QueueDay): WeekScheduleDay {
+  const { status, blocks } = queueDayFor(plan, date, day);
+  const shown = status === "open" ? [] : blocks;
+  const anchored = dateBoundBlocks(date, plan);
+  const fixedMain = anchored.find((item) => item.block.category === "main")?.block;
+  const main = shown.find((block) => block.category === "main") ?? shown[0];
+  return {
+    date,
+    dayName: calendarDayName(date),
+    focus: main?.name ?? fixedMain?.name ?? (status === "open" ? "Open" : "Rest"),
+    movableBundle: null,
+    anchoredBlocks: anchored.map((item) => ({ key: item.block.key, name: item.block.name, reason: anchoredReason(item.block.key) })),
+    canSwap: false,
+    unavailableReason: "queue_plan",
+    queue: { status, blocks: shown.map((block) => ({ key: block.key, name: block.name, required: block.required })) },
+  };
+}
+
+type ReviewedBlock = { blockKey: string; status: string; actual: { sets: unknown[]; activities: unknown[] }; dayProvenance?: { kind: string } };
+
+/**
+ * Review leaves out a queue workout previewed on a date after today: until the
+ * day arrives it is not planned work, so it can be neither done nor missed.
+ * A workout the person chose for that date with a one-day edit stays.
+ */
+export function isOpenQueuePreview(plan: BlockOnePlan, date: string, today: string, block: ReviewedBlock): boolean {
+  return date > today && block.status === "not_started" && (block.dayProvenance?.kind ?? "prescribed") === "prescribed"
+    && !block.actual.sets.length && !block.actual.activities.length && queueKeys(plan).includes(block.blockKey);
 }

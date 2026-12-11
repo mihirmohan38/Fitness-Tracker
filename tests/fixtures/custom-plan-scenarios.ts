@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 
 import type { BlockOnePlan } from "@/data/block-1";
-import type { BlockMutationInput, HistoryResponse, TodayResponse, WeekAdjustmentInput, WeekAdjustmentResponse, WeekScheduleResponse } from "@/lib/contracts";
+import type { BlockMutationInput, DayWorkoutMutationInput, DayWorkoutPrescription, HistoryResponse, TodayResponse, TrainingBlock, WeekAdjustmentInput, WeekAdjustmentResponse, WeekScheduleResponse, WeeklyReportResponse } from "@/lib/contracts";
 
 import { CUSTOM_WEEK, customPlanInput } from "./custom-plan";
+import { queuePlanInput } from "./queue-plan";
 
 /** The repository operations the scenarios need, so the same behaviour is asserted for SQLite and PostgreSQL. */
 export interface PlanRepository {
@@ -13,6 +14,11 @@ export interface PlanRepository {
   week(weekStart: string): Promise<WeekScheduleResponse>;
   adjust(input: WeekAdjustmentInput): Promise<WeekAdjustmentResponse>;
   history(): Promise<HistoryResponse>;
+  editDay(date: string, input: DayWorkoutMutationInput): Promise<TodayResponse>;
+  block(blockId: string): Promise<{ block: TrainingBlock; date: string }>;
+  report(from: string, to: string): Promise<WeeklyReportResponse>;
+  /** One day of the full export, reduced to what both repositories' export shapes share. */
+  exportDay(date: string): Promise<{ blockKeys: string[]; workoutPrescription: DayWorkoutPrescription | null } | null>;
 }
 
 const keys = (today: TodayResponse) => [today.mainBlock, ...today.laterBlocks, ...today.optionalBlocks, ...today.completedBlocks].filter(Boolean).map((block) => block!.blockKey).sort();
@@ -208,4 +214,179 @@ export async function aPlanReadFromTheAppCanBeSavedAgain(repository: PlanReposit
   assert.deepEqual({ ...copy, id: program.id, version: program.version }, program);
   // Saving it again unchanged is not a conflict.
   assert.equal((await repository.publish(copy)).program.id, "ppl-copy");
+}
+
+// ---------------------------------------------------------------------------
+// Queue plans: workouts with no fixed weekday, next-up by longest since done.
+// ---------------------------------------------------------------------------
+
+/** Moves the profile's "today" (both repositories read it through planToday). The runners clear it after each test. */
+const pinToday = (date: string) => { process.env.TRAINING_LOG_TEST_TODAY = date; };
+const queueBlock = (key: string, name: string) => ({ key, name, required: true });
+/** The queue workouts an exported day holds; whether its fixed Mobility row was stored too depends on how the day was materialized. */
+const exportedQueueKeys = async (repository: PlanRepository, date: string) => (await repository.exportDay(date))?.blockKeys.filter((key) => key !== "mobility");
+const requiredByDate = (report: WeeklyReportResponse) => report.sessions.flatMap((session) => session.blocks.filter((block) => block.required).map((block) => `${session.date}:${block.blockKey}:${block.status}`));
+
+export async function aQueueShowsTheNextWorkoutTodayAndNothingOnUntrainedPastDays(repository: PlanRepository): Promise<void> {
+  pinToday("2026-12-15");
+  await repository.publish(queuePlanInput);
+
+  const today = await repository.today("2026-12-15");
+  assert.equal(today.mainBlock?.blockKey, "push");
+  assert.deepEqual(keys(today), ["mobility", "push"]);
+  assert.deepEqual(today.progress, { requiredCompleted: 0, requiredTotal: 1 });
+  assert.ok(today.workoutLibrary.some((entry) => entry.key === "legs"), "every queue workout can be chosen for a day");
+
+  const untrained = await repository.today("2026-12-14");
+  assert.deepEqual(keys(untrained), ["mobility"], "an untrained past day has no queue workout");
+  assert.equal(untrained.progress.requiredTotal, 0);
+  // A future date previews what would be next if nothing changes before then.
+  assert.equal((await repository.today("2026-12-17")).mainBlock?.blockKey, "push");
+
+  const report = await repository.report("2026-12-13", "2026-12-19");
+  assert.deepEqual(requiredByDate(report), ["2026-12-15:push:not_started"], "only today's next workout is required work this week");
+  assert.deepEqual(report.requiredSummary, { not_started: 1, in_progress: 0, complete: 0, partial: 0, skipped: 0, replaced: 0, total: 1 });
+
+  for (const schedule of [today.weekSchedule, await repository.week("2026-12-13")]) {
+    assert.deepEqual(schedule.days.map((day) => [day.dayName, day.queue?.status, day.focus]), [
+      ["Sunday", "none", "Rest"], ["Monday", "none", "Rest"], ["Tuesday", "next", "Push"],
+      ["Wednesday", "open", "Open"], ["Thursday", "open", "Open"], ["Friday", "open", "Open"], ["Saturday", "open", "Open"],
+    ]);
+    assert.deepEqual(schedule.days[2].queue?.blocks, [queueBlock("push", "Push")]);
+    assert.ok(schedule.days.every((day) => !day.canSwap && day.unavailableReason === "queue_plan" && day.movableBundle === null));
+    assert.ok(schedule.days.every((day) => day.anchoredBlocks.map((block) => block.key).join() === "mobility"));
+    assert.equal(schedule.undo, null);
+  }
+  await assert.rejects(
+    repository.adjust({ action: "swap", weekStart: "2026-12-13", fromDate: "2026-12-16", toDate: "2026-12-17", expectedRevision: 0 }),
+    /queue plan.*cannot be swapped/,
+  );
+}
+
+export async function aCompletedQueueWorkoutEndsTheDayAndTheNextDayMovesOn(repository: PlanRepository): Promise<void> {
+  pinToday("2026-12-14");
+  await repository.publish(queuePlanInput);
+  assert.equal(await complete(repository, "2026-12-14"), "push");
+
+  const done = await repository.today("2026-12-14");
+  assert.equal(done.mainBlock, null, "the day is done");
+  assert.deepEqual(keys(done), ["mobility", "push"], "no further queue workout appears that day");
+  assert.deepEqual(done.progress, { requiredCompleted: 1, requiredTotal: 1 });
+  assert.deepEqual(done.weekSchedule.days.find((day) => day.date === "2026-12-14")?.queue, { status: "stored", blocks: [queueBlock("push", "Push")] });
+
+  // A second session is added by hand, and counts once it is complete.
+  const added = await repository.editDay("2026-12-14", { expectedRevision: done.dayWorkoutRevision, operation: { type: "add", workoutKey: "legs" } });
+  const legs = added.optionalBlocks.find((block) => block.blockKey === "legs");
+  assert.equal(legs?.dayProvenance.kind, "added");
+  await repository.mutate(legs!.id, { action: "start" });
+  await repository.mutate(legs!.id, { action: "complete" });
+
+  pinToday("2026-12-15");
+  assert.equal((await repository.today("2026-12-15")).mainBlock?.blockKey, "pull", "never-done Pull comes first");
+  assert.deepEqual((await repository.today("2026-12-14")).completedBlocks.map((block) => block.blockKey).sort(), ["legs", "push"]);
+  assert.equal(await complete(repository, "2026-12-15"), "pull");
+  pinToday("2026-12-16");
+  assert.equal((await repository.today("2026-12-16")).mainBlock?.blockKey, "push", "Push and Legs were both last done on the 14th; list order breaks the tie");
+}
+
+export async function choosingADifferentQueueWorkoutFollowsLongestSinceDone(repository: PlanRepository): Promise<void> {
+  pinToday("2026-12-14");
+  await repository.publish(queuePlanInput);
+  assert.equal(await complete(repository, "2026-12-14"), "push");
+  pinToday("2026-12-15");
+  assert.equal(await complete(repository, "2026-12-15"), "pull");
+  pinToday("2026-12-16");
+  const day = await repository.today("2026-12-16");
+  assert.equal(day.mainBlock?.blockKey, "legs");
+
+  const changed = await repository.editDay("2026-12-16", { expectedRevision: day.dayWorkoutRevision, operation: { type: "replace", slotId: day.mainBlock!.daySlotId, workoutKey: "push" } });
+  assert.equal(changed.mainBlock?.blockKey, "push");
+  assert.equal(changed.mainBlock?.dayProvenance.kind, "replacement");
+  assert.equal(changed.mainBlock?.dayProvenance.kind === "replacement" && changed.mainBlock.dayProvenance.replacedBlockKey, "legs");
+  assert.equal(changed.mainBlock?.schedule.role, "date_bound");
+  assert.equal(await complete(repository, "2026-12-16"), "push");
+
+  pinToday("2026-12-17");
+  assert.equal((await repository.today("2026-12-17")).mainBlock?.blockKey, "legs", "Push, Pull, then Push again makes Legs next");
+
+  // The chosen workout is what the day holds everywhere it is read back.
+  const recorded = await repository.today("2026-12-16");
+  assert.deepEqual(recorded.completedBlocks.map((block) => [block.blockKey, block.name, block.dayProvenance.kind]), [["push", "Push", "replacement"]]);
+  const { block } = await repository.block(recorded.completedBlocks[0].id);
+  assert.equal(block.name, "Push");
+  assert.equal(block.dayProvenance.kind, "replacement");
+  assert.deepEqual((await repository.history()).days.find((item) => item.date === "2026-12-16")?.blocks.filter((item) => item.required).map((item) => item.blockKey), ["push"]);
+  const exported = await repository.exportDay("2026-12-16");
+  assert.deepEqual(await exportedQueueKeys(repository, "2026-12-16"), ["push"]);
+  assert.deepEqual(exported?.workoutPrescription?.slots.map((slot) => [slot.original?.key, slot.effective.key]).filter(([original]) => original !== "mobility"), [["legs", "push"]]);
+
+  // Changing and then restoring a day leaves nothing behind: once past, the untrained day is empty.
+  const thursday = await repository.today("2026-12-17");
+  const swapped = await repository.editDay("2026-12-17", { expectedRevision: thursday.dayWorkoutRevision, operation: { type: "replace", slotId: thursday.mainBlock!.daySlotId, workoutKey: "pull" } });
+  const restored = await repository.editDay("2026-12-17", { expectedRevision: swapped.dayWorkoutRevision, operation: { type: "restore", slotId: swapped.mainBlock!.daySlotId } });
+  assert.equal(restored.mainBlock?.blockKey, "legs");
+  assert.equal(restored.mainBlock?.dayProvenance.kind, "prescribed");
+  pinToday("2026-12-18");
+  assert.deepEqual(keys(await repository.today("2026-12-17")), ["mobility"]);
+  assert.deepEqual(requiredByDate(await repository.report("2026-12-13", "2026-12-19")), [
+    "2026-12-14:push:complete", "2026-12-15:pull:complete", "2026-12-16:push:complete", "2026-12-18:legs:not_started",
+  ]);
+}
+
+export async function aPastQueueDayKeepsItsWorkoutAfterLaterCompletions(repository: PlanRepository): Promise<void> {
+  pinToday("2026-12-14");
+  await repository.publish(queuePlanInput);
+  for (const [date, expected] of [["2026-12-14", "push"], ["2026-12-15", "pull"], ["2026-12-16", "legs"], ["2026-12-17", "push"]] as const) {
+    pinToday(date);
+    assert.equal(await complete(repository, date), expected, date);
+  }
+  pinToday("2026-12-21");
+  for (const [date, expected] of [["2026-12-14", "push"], ["2026-12-15", "pull"], ["2026-12-16", "legs"], ["2026-12-17", "push"]] as const) {
+    assert.deepEqual((await repository.today(date)).completedBlocks.map((block) => block.blockKey), [expected], date);
+  }
+  const monday = await repository.today("2026-12-21");
+  assert.equal(monday.mainBlock?.blockKey, "pull", "Pull was last done longest ago");
+
+  // Skipping does not count as done.
+  await repository.mutate(monday.mainBlock!.id, { action: "skip" });
+  assert.deepEqual((await repository.today("2026-12-21")).completedBlocks.map((block) => [block.blockKey, block.status]), [["pull", "skipped"]]);
+  pinToday("2026-12-22");
+  assert.equal((await repository.today("2026-12-22")).mainBlock?.blockKey, "pull");
+
+  assert.deepEqual((await repository.history()).days.map((day) => day.date), ["2026-12-21", "2026-12-17", "2026-12-16", "2026-12-15", "2026-12-14"]);
+  const week = await repository.week("2026-12-13");
+  assert.deepEqual(week.days.map((day) => [day.queue?.status, day.queue?.blocks.map((block) => block.key).join()]), [
+    ["none", ""], ["stored", "push"], ["stored", "pull"], ["stored", "legs"], ["stored", "push"], ["none", ""], ["none", ""],
+  ]);
+  assert.deepEqual(await exportedQueueKeys(repository, "2026-12-15"), ["pull"]);
+}
+
+export async function switchingBetweenWeeklyAndQueuePlansKeepsRecordedDays(repository: PlanRepository): Promise<void> {
+  pinToday("2026-12-14");
+  await repository.publish(customPlanInput);
+  assert.equal(await complete(repository, "2026-12-14"), "push");
+  // A week swap stores next week's Monday and Wednesday with nothing recorded.
+  await repository.adjust({ action: "swap", weekStart: "2026-12-20", fromDate: "2026-12-21", toDate: "2026-12-23", expectedRevision: 0 });
+
+  pinToday("2026-12-15");
+  await repository.publish(queuePlanInput);
+  const monday = await repository.today("2026-12-14");
+  assert.equal(monday.program.id, customPlanInput.id, "a recorded day keeps the weekly plan");
+  assert.deepEqual(monday.completedBlocks.map((block) => block.blockKey), ["push"]);
+  const tuesday = await repository.today("2026-12-15");
+  assert.equal(tuesday.program.id, queuePlanInput.id);
+  assert.equal(tuesday.mainBlock?.blockKey, "pull", "Push done under the weekly plan has the same key, so it counts");
+  const nextMonday = await repository.today("2026-12-21");
+  assert.equal(nextMonday.program.id, queuePlanInput.id, "an untouched stored day follows the queue plan");
+  assert.deepEqual(keys(nextMonday), ["mobility", "pull"]);
+  assert.equal(await complete(repository, "2026-12-15"), "pull");
+
+  pinToday("2026-12-16");
+  await repository.publish(revisedPlan());
+  const recorded = await repository.today("2026-12-15");
+  assert.equal(recorded.program.id, queuePlanInput.id, "a recorded queue day keeps the queue plan");
+  assert.deepEqual(recorded.completedBlocks.map((block) => block.blockKey), ["pull"]);
+  assert.equal((await repository.today("2026-12-16")).program.version, "v2");
+  assert.deepEqual(keys(await repository.today("2026-12-16")), ["pull_heavy"]);
+  assert.deepEqual(keys(await repository.today("2026-12-18")), ["legs_heavy"]);
 }

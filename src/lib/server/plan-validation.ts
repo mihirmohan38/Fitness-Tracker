@@ -25,6 +25,8 @@ const MAX_PLAN_DEPTH = 16;
 /** The flexibility timer runs two rounds over exactly this many holds. */
 export const FLEXIBILITY_HOLDS = 8;
 export const MAX_ROUNDS = 30;
+/** A queue plan lists 1 to this many workouts. */
+export const MAX_QUEUE = 12;
 
 export class PlanValidationError extends Error {
   readonly code = "INVALID_PLAN";
@@ -123,6 +125,7 @@ const planSchema = z.object({
   movement: z.partialRecord(weekday, z.array(key).max(12)).default({}),
   rotations: z.array(z.object({ day: weekday, variants: z.array(block).min(2).max(8) }).strict()).max(7).default([]),
   pinnedVariants: z.record(isoDate, key).default({}),
+  queue: z.array(block).min(1).max(MAX_QUEUE).optional(),
 }).strict();
 
 function activityProblems(path: string, candidate: PlanBlock): string[] {
@@ -177,6 +180,28 @@ function rotationProblems(plan: ParsedPlan): string[] {
   return problems;
 }
 
+/**
+ * A queue plan's workouts have no weekday, so the weekly rules that move or
+ * alternate workouts between weekdays do not apply to it. Empty `movement`,
+ * `rotations` and `pinnedVariants` are accepted: the app returns them.
+ */
+function queueProblems(plan: ParsedPlan): string[] {
+  if (!plan.queue) return [];
+  const problems: string[] = [];
+  const keys = plan.queue.map((item) => item.key);
+  if (new Set(keys).size !== keys.length) problems.push("queue: each workout must have a different key.");
+  if (Object.values(plan.movement).some((listed) => listed?.length)) problems.push("movement: a queue plan has no fixed training days to swap; remove movement.");
+  if (plan.rotations.length) problems.push("rotations: a queue plan cannot have rotations; list every workout that takes turns in queue instead.");
+  if (Object.keys(plan.pinnedVariants).length) problems.push("pinnedVariants: a queue plan has no rotations to pin; remove pinnedVariants.");
+  const queued = new Set(keys);
+  for (const day of WEEKDAYS) {
+    for (const item of plan.schedule[day] ?? []) {
+      if (queued.has(item.key)) problems.push(`schedule.${day}: "${item.key}" is in the queue and cannot also be fixed to ${day}; a workout is either in the queue or on a weekday.`);
+    }
+  }
+  return problems;
+}
+
 function crossChecks(plan: ParsedPlan): string[] {
   const problems: string[] = [];
   if (calendarDayName(plan.startsOn) !== "Sunday") problems.push("startsOn must be a Sunday; program weeks run Sunday to Saturday.");
@@ -226,6 +251,8 @@ function crossChecks(plan: ParsedPlan): string[] {
   }
 
   problems.push(...movementConsistencyProblems(plan, rotationByDay), ...rotationProblems(plan));
+  for (const item of plan.queue ?? []) define(`queue.${item.key}`, item as PlanBlock);
+  problems.push(...queueProblems(plan));
 
   for (const [date, variant] of Object.entries(plan.pinnedVariants)) {
     const day = calendarDayName(date).toLowerCase() as Weekday;
@@ -253,6 +280,7 @@ export function unstartableWorkouts(plan: BlockOnePlan): string[] {
   const workouts = [
     ...WEEKDAYS.flatMap((day) => (plan.schedule[day] ?? []).map((block) => [`schedule.${day}.${block.key}`, block] as const)),
     ...(plan.rotations ?? []).flatMap((rotation) => rotation.variants.map((block) => [`rotations.${rotation.day}.${block.key}`, block] as const)),
+    ...(plan.queue ?? []).map((block) => [`queue.${block.key}`, block] as const),
   ];
   const checked = new Set<string>();
   const problems: string[] = [];
@@ -271,7 +299,9 @@ export function unstartableWorkouts(plan: BlockOnePlan): string[] {
 /**
  * Returns the normalized plan or throws PlanValidationError listing every
  * problem. The result always carries `movement` and `rotations`, so none of
- * Block 1's legacy defaults apply to it.
+ * Block 1's legacy defaults apply to it. It carries `queue` only when the
+ * input has one, so a weekly plan saved before queues existed still compares
+ * equal when it is saved again.
  */
 export function validatePlan(input: unknown): BlockOnePlan {
   if (nestedDeeperThan(input, MAX_PLAN_DEPTH)) throw new PlanValidationError([`The plan is nested too deeply (more than ${MAX_PLAN_DEPTH} levels).`]);
@@ -287,12 +317,14 @@ export function validatePlan(input: unknown): BlockOnePlan {
   if (problems.length) throw new PlanValidationError(problems);
 
   const plan = parsed.data;
+  const { queue: _queue, ...rest } = plan; // eslint-disable-line @typescript-eslint/no-unused-vars
   const normalized = {
-    ...plan,
+    ...rest,
     timezone: plan.timezone ?? "America/Chicago",
     schedule: Object.fromEntries(WEEKDAYS.map((day) => [day, (plan.schedule[day] ?? []).map(withBaselines)])),
     movement: Object.fromEntries(WEEKDAYS.flatMap((day) => plan.movement[day]?.length ? [[day, plan.movement[day]!]] : [])),
     rotations: plan.rotations.map((rotation) => ({ day: rotation.day, variants: rotation.variants.map(withBaselines) })),
+    ...(plan.queue ? { queue: plan.queue.map(withBaselines) } : {}),
   } as BlockOnePlan;
   const unstartable = unstartableWorkouts(normalized);
   if (unstartable.length) throw new PlanValidationError(unstartable);

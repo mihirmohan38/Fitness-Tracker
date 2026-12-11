@@ -44,6 +44,11 @@ export interface BlockOnePlan {
   rotations?: PlanRotationDefinition[];
   /** Forces a rotation's variant on a specific date (YYYY-MM-DD -> workout key). */
   pinnedVariants?: Record<string, string>;
+  /**
+   * A queue plan's workouts, in order, with no fixed weekday. A date shows the
+   * one not done for longest (see `nextQueueWorkout`). Absent on a weekly plan.
+   */
+  queue?: PlanBlock[];
 }
 
 export interface PlanRotationDefinition {

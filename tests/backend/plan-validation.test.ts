@@ -6,6 +6,7 @@ import { PlanValidationError, unstartableWorkouts, validatePlan } from "@/lib/se
 import { movableDates, planRotations, releaseCutoff, resolvedBlocksForDate, rotationVariantBefore } from "@/lib/week-schedule";
 
 import { customPlanInput } from "../fixtures/custom-plan";
+import { queuePlanInput } from "../fixtures/queue-plan";
 
 const clone = () => structuredClone(customPlanInput) as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 const rejects = (mutate: (plan: Record<string, any>) => void, pattern: RegExp) => { // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -201,4 +202,46 @@ test("oversized and non-object input is rejected", () => {
   huge.schedule.monday[0].setupNotes = "x".repeat(900);
   huge.schedule.tuesday = Array.from({ length: 12 }, (_, index) => ({ ...clone().schedule.friday[0], key: `filler_${index}`, activities: Array.from({ length: 40 }, (__, n) => ({ key: `e_${index}_${n}`, name: "x".repeat(110), type: "exercise", optional: false, sets: { min: 1, max: 1 }, details: { note: "y".repeat(1500) } })) }));
   assert.throws(() => validatePlan(huge), (error) => error instanceof PlanValidationError && /too large/.test(error.issues[0]));
+});
+
+const queueClone = () => structuredClone(queuePlanInput) as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+const queueRejects = (mutate: (plan: Record<string, any>) => void, pattern: RegExp) => { // eslint-disable-line @typescript-eslint/no-explicit-any
+  const plan = queueClone();
+  mutate(plan);
+  assert.throws(() => validatePlan(plan), (error) => error instanceof PlanValidationError && pattern.test(error.issues.join(" ")), String(pattern));
+};
+
+test("a queue plan is normalized: its queue keeps its order and no Block 1 default applies", () => {
+  const plan = validatePlan(queuePlanInput);
+  assert.deepEqual(plan.queue?.map((block) => block.key), ["push", "pull", "legs"]);
+  assert.equal(plan.queue?.[0].activities[0].baseline?.status, "missing", "queue exercises get a baseline slot");
+  assert.deepEqual(plan.movement, {});
+  assert.deepEqual(plan.rotations, []);
+  assert.deepEqual(movableDates("2026-12-13", plan), [], "no day of a queue plan can be swapped");
+  assert.deepEqual(planRotations(plan), []);
+  assert.deepEqual(unstartableWorkouts(plan), []);
+  // A weekly plan gets no queue field, so plans saved before queues existed compare equal when saved again.
+  assert.equal("queue" in validatePlan(customPlanInput), false);
+});
+
+test("queue rules are enforced with messages that say what to change", () => {
+  queueRejects((plan) => { plan.queue = []; }, /queue: Too small/);
+  queueRejects((plan) => { plan.queue = Array.from({ length: 13 }, (_, index) => ({ ...plan.queue[0], key: `w_${index}` })); }, /queue: Too big/);
+  queueRejects((plan) => { plan.queue.push(plan.queue[0]); }, /queue: each workout must have a different key/);
+  queueRejects((plan) => { plan.schedule.monday = [...plan.schedule.monday, plan.queue[1]]; }, /schedule\.monday: "pull" is in the queue and cannot also be fixed to monday/);
+  queueRejects((plan) => { plan.movement = { monday: ["mobility"] }; }, /movement: a queue plan has no fixed training days to swap; remove movement/);
+  queueRejects((plan) => { plan.rotations = [{ day: "monday", variants: [plan.queue[0], { ...plan.queue[1] }] }]; }, /rotations: a queue plan cannot have rotations; list every workout that takes turns in queue/);
+  queueRejects((plan) => { plan.pinnedVariants = { "2026-12-14": "push" }; }, /pinnedVariants: a queue plan has no rotations to pin/);
+  queueRejects((plan) => { plan.queue[1] = { ...plan.queue[1], key: "mobility" }; }, /defined differently|cannot also be fixed/);
+  queueRejects((plan) => { delete plan.queue[2].activities[0].sets; }, /queue\.legs\.squat: an exercise needs a sets range/);
+  // Empty movement, rotations and pins are what the app returns for a queue plan, so they are accepted.
+  assert.ok(validatePlan({ ...queueClone(), movement: {}, rotations: [], pinnedVariants: {} }).queue);
+  assert.ok(validatePlan({ ...queueClone(), schedule: {} }).queue, "a queue plan may fix nothing to a weekday");
+});
+
+test("a queue plan read back from the app can be saved again", () => {
+  const once = validatePlan(queuePlanInput);
+  assert.deepEqual(validatePlan(once), once, "validatePlan is idempotent for a queue plan");
+  const resaved = validatePlan({ ...structuredClone(once), id: "ppl-queue-copy" });
+  assert.deepEqual({ ...resaved, id: once.id }, once);
 });
