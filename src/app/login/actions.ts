@@ -4,23 +4,11 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 
-import { safeNextPath, siteOrigin } from "@/lib/server/auth-redirect";
+import { callbackUrl, loginUrl, safeNextPath, siteOrigin } from "@/lib/server/auth-redirect";
 import { isInvitedEmail } from "@/lib/server/profiles";
 import { createSupabaseServerClient } from "@/lib/server/supabase-server";
 
 const emailSchema = z.string().trim().toLowerCase().pipe(z.email().max(254));
-
-function callbackUrl(origin: string, next: string): string {
-  const url = new URL("/auth/callback", origin);
-  if (next !== "/") url.searchParams.set("next", next);
-  return url.toString();
-}
-
-function loginUrl(parameters: Record<string, string>, next: string): string {
-  const query = new URLSearchParams(parameters);
-  if (next !== "/") query.set("next", next);
-  return `/login?${query.toString()}`;
-}
 
 export async function sendMagicLink(formData: FormData): Promise<void> {
   const next = safeNextPath(String(formData.get("next") ?? ""));

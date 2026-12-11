@@ -5,18 +5,15 @@
  */
 import { NextResponse, type NextRequest } from "next/server";
 
-import { safeNextPath } from "@/lib/server/auth-redirect";
+import { callbackDestination, loginUrl, safeNextPath } from "@/lib/server/auth-redirect";
 import { linkInvitedProfile } from "@/lib/server/profiles";
 import { createSupabaseServerClient, signupsAreDisabled } from "@/lib/server/supabase-server";
 
 export const runtime = "nodejs";
 
+/** Back to sign-in with the error, keeping `next` so a second attempt returns to the same place. */
 function loginRedirect(request: NextRequest, error: string): NextResponse {
-  const url = request.nextUrl.clone();
-  url.pathname = "/login";
-  url.search = "";
-  url.searchParams.set("error", error);
-  return NextResponse.redirect(url);
+  return NextResponse.redirect(new URL(loginUrl({ error }, safeNextPath(request.nextUrl.searchParams.get("next"))), request.nextUrl.origin));
 }
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
@@ -42,11 +39,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       return loginRedirect(request, "not_invited");
     }
 
-    const destination = request.nextUrl.clone();
-    const next = new URL(safeNextPath(request.nextUrl.searchParams.get("next")), request.nextUrl.origin);
-    destination.pathname = next.pathname;
-    destination.search = next.search;
-    return NextResponse.redirect(destination);
+    return NextResponse.redirect(callbackDestination(new URL(request.nextUrl.toString()), request.nextUrl.searchParams.get("next")));
   } catch (error) {
     console.error("Sign-in callback failed", error);
     return loginRedirect(request, "link_invalid");
