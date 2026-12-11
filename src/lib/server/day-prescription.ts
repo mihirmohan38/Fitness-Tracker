@@ -96,7 +96,7 @@ export function parseDayWorkoutPrescription(value: unknown): DayWorkoutPrescript
 
 export function programWorkoutLibrary(plan: BlockOnePlan): WorkoutLibraryEntry[] {
   const byKey = new Map<string, WorkoutLibraryEntry>();
-  for (const block of [...Object.values(plan.schedule).flat(), ...(plan.lowerVariants ?? [])]) {
+  for (const block of [...Object.values(plan.schedule).flat(), ...(plan.rotations ? plan.rotations.flatMap((rotation) => rotation.variants) : plan.lowerVariants ?? [])]) {
     if (!ELIGIBLE_KINDS.has(block.kind)) continue;
     const snapshot = cloneBlock(block);
     const existing = byKey.get(snapshot.key);

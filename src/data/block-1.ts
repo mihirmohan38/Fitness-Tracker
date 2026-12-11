@@ -23,9 +23,33 @@ export interface BlockOnePlan {
   timezone: string;
   calibrationWeeks: number[];
   schedule: Record<string, PlanBlock[]>;
-  lowerAlternation: { first: string; nextAfterCompletedSession: string[] };
-  pinnedLowerVariants?: Record<string, "lower_a" | "lower_b">;
+  /**
+   * Legacy Block 1 fields. Plans published before per-user plans describe their
+   * one rotation (Sunday alternates Lower A / Lower B) with these, and rely on
+   * `blockOneMovementPolicy` for which workouts move in a week swap.
+   */
+  lowerAlternation?: { first: string; nextAfterCompletedSession: string[] };
+  pinnedLowerVariants?: Record<string, string>;
   lowerVariants?: PlanBlock[];
+  /**
+   * Per weekday (lowercase), the keys of the workouts that move together when
+   * that day is swapped with another. A weekday with no entry cannot be swapped.
+   */
+  movement?: Record<string, string[]>;
+  /**
+   * Workouts that take turns on a weekday. Each completed workout from a
+   * rotation advances it to the next variant. The weekday's `schedule` lists
+   * the first variant as the placeholder.
+   */
+  rotations?: PlanRotationDefinition[];
+  /** Forces a rotation's variant on a specific date (YYYY-MM-DD -> workout key). */
+  pinnedVariants?: Record<string, string>;
+}
+
+export interface PlanRotationDefinition {
+  /** Lowercase weekday name. */
+  day: string;
+  variants: PlanBlock[];
 }
 
 export const blockOneMovementPolicy = {

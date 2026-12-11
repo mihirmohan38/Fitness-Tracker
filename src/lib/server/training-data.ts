@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, gte, inArray, lt, lte, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 
-import { blockOneMovementPolicy, blockOnePlan, type BlockOnePlan, type PlanBlock } from "@/data/block-1";
+import { blockOnePlan, type BlockOnePlan, type PlanBlock } from "@/data/block-1";
 import { getDatabase, type TrainingDatabase } from "@/db/client";
 import { activities, blocks, days, programs, sets, weekAdjustments, type ActivityRow, type BlockRow, type SetRow } from "@/db/schema";
 import { applySessionOperation, createSessionPrescription, parseSessionPrescription, programExerciseLibrary, requiredSessionChangesComplete, snapshotActivity, WorkoutConflictError, PrescriptionValidationError } from "./session-prescription";
@@ -47,13 +47,15 @@ import {
   dateBoundBlocks,
   expandedMapping,
   mappingChangedDates,
+  allMovableKeys,
   movableDates,
+  planRotations,
+  rotationForDay,
   originForDate,
   parseWeekMapping,
   pinnedLowerVariant,
   resolvedBlocksForDate,
   preserveLowerIdentity,
-  dayBlocks,
   weekStartForDate,
   type BundleOrigin,
   type WeekMapping,
@@ -122,29 +124,32 @@ function programSummary(plan: BlockOnePlan, date: string): ProgramSummary {
   };
 }
 
-function lowerKeyForDate(db: TrainingDatabase, date: string): "lower_a" | "lower_b" {
+/** The variant the origin date's rotation is on, one step per rotation workout completed before it. */
+function rotationVariantForDate(db: TrainingDatabase, plan: BlockOnePlan, originDate: string): string | null {
+  const rotation = rotationForDay(plan, calendarDayName(originDate));
+  if (!rotation) return null;
   const completed = db
     .select({ count: sql<number>`count(*)` })
     .from(blocks)
     .innerJoin(days, eq(days.id, blocks.dayId))
-    .where(and(lt(days.date, date), eq(blocks.status, "complete"), sql`${blocks.blockKey} in ('lower_a', 'lower_b')`))
+    .where(and(lt(days.date, originDate), eq(blocks.status, "complete"), inArray(blocks.blockKey, rotation.keys)))
     .get()?.count ?? 0;
-  return Number(completed) % 2 === 0 ? "lower_a" : "lower_b";
+  return rotation.keys[Number(completed) % rotation.keys.length];
 }
 
 function readMapping(db: TrainingDatabase, plan: BlockOnePlan, weekStart: string): { mapping: WeekMapping; previous: WeekMapping | null; revision: number } {
   const row = db.select().from(weekAdjustments).where(and(eq(weekAdjustments.programId, plan.id), eq(weekAdjustments.weekStart, weekStart))).get();
   return row
-    ? { mapping: parseWeekMapping(parseJson(row.mappingJson, null), weekStart), previous: row.previousMappingJson ? parseWeekMapping(parseJson(row.previousMappingJson, null), weekStart) : null, revision: row.revision }
+    ? { mapping: parseWeekMapping(parseJson(row.mappingJson, null), weekStart, plan), previous: row.previousMappingJson ? parseWeekMapping(parseJson(row.previousMappingJson, null), weekStart, plan) : null, revision: row.revision }
     : { mapping: {}, previous: null, revision: 0 };
 }
 
 function resolvedPlan(db: TrainingDatabase, plan: BlockOnePlan, date: string, mapping?: WeekMapping): ResolvedPlanBlock[] {
   const weekStart = weekStartForDate(plan, date);
   const saved = mapping ?? readMapping(db, plan, weekStart).mapping;
-  const origin = movableDates(weekStart).includes(date) ? originForDate(weekStart, date, saved) : null;
+  const origin = movableDates(weekStart, plan).includes(date) ? originForDate(weekStart, date, saved, plan) : null;
   const lowerDate = origin?.originDate ?? date;
-  const lower = origin?.lowerVariant ?? pinnedLowerVariant(plan, lowerDate) ?? lowerKeyForDate(db, lowerDate);
+  const lower = origin?.lowerVariant ?? pinnedLowerVariant(plan, lowerDate) ?? rotationVariantForDate(db, plan, lowerDate);
   return resolvedBlocksForDate(weekStart, date, saved, lower, plan);
 }
 
@@ -159,7 +164,7 @@ function reconcileDay(db: TrainingDatabase, plan: BlockOnePlan, date: string, ma
   db.insert(days).values({ id, date, programId: plan.id }).onConflictDoNothing().run();
   const resolved = resolvedPlan(db, plan, date, mapping);
   const expected = new Map(resolved.map((item) => [item.block.key, item]));
-  const knownMovable = new Set<string>(Object.values(blockOneMovementPolicy).flat());
+  const knownMovable = new Set<string>(allMovableKeys(plan));
   for (const existing of db.select().from(blocks).where(eq(blocks.dayId, id)).all()) {
     if (expected.has(existing.blockKey) || !knownMovable.has(existing.blockKey)) continue;
     if (!pristineBlock(db, existing)) throw new Error("Training already started or recorded.");
@@ -435,14 +440,14 @@ export function getBlock(blockId: string, suppliedDb?: TrainingDatabase): { bloc
   const found = db.select({ block: blocks, date: days.date, planJson: programs.planJson,
     dayPrescriptionJson: days.workoutPrescriptionJson,
     mappingJson: sql<string | null>`(select wa.mapping_json from week_adjustments wa where wa.program_id=${days.programId} and wa.week_start=date(${days.date}, '-' || strftime('%w', ${days.date}) || ' days'))`,
-    lowerCount: sql<number>`(select count(*) from blocks lb join days ld on ld.id=lb.day_id where ld.date<${days.date} and lb.status='complete' and lb.block_key in ('lower_a','lower_b'))`,
   }).from(blocks).innerJoin(days, eq(days.id, blocks.dayId)).innerJoin(programs, eq(programs.id, days.programId)).where(eq(blocks.id, blockId)).get();
   if (!found) throw new Error("Block not found.");
   const plan = parseJson<BlockOnePlan>(found.planJson, blockOnePlan);
   const row = found.block;
   const weekStart = weekStartForDate(plan, found.date);
-  const mapping = parseWeekMapping(parseJson(found.mappingJson, null), weekStart);
-  const lower = ["lower_a", "lower_b"].includes(row.blockKey) ? row.blockKey as "lower_a" | "lower_b" : found.lowerCount % 2 === 0 ? "lower_a" : "lower_b";
+  const mapping = parseWeekMapping(parseJson(found.mappingJson, null), weekStart, plan);
+  const originDate = movableDates(weekStart, plan).includes(found.date) ? originForDate(weekStart, found.date, mapping, plan).originDate : found.date;
+  const lower = planRotations(plan).some((rotation) => rotation.keys.includes(row.blockKey)) ? row.blockKey : rotationVariantForDate(db, plan, originDate);
   const daySlot = parseDayWorkoutPrescription(found.dayPrescriptionJson)?.slots.find((item) => item.effective.key === row.blockKey);
   const defaultResolved = preserveLowerIdentity(resolvedBlocksForDate(weekStart, found.date, mapping, lower, plan), plan, [daySlot?.original?.key ?? row.blockKey]);
   const originalSchedule = daySlot?.original ? defaultResolved.find((item) => item.block.key === daySlot.original!.key) : null;
@@ -505,13 +510,14 @@ function sqliteActivityJson(alias: string): string {
 
 function bundleRows(db: TrainingDatabase, date: string, mapping: WeekMapping, plan: BlockOnePlan): BlockRow[] {
   const weekStart = weekStartForDate(plan, date);
-  const origin = originForDate(weekStart, date, mapping);
-  const concrete = calendarDayName(origin.originDate) === "Sunday" && !origin.lowerVariant
-    ? { ...origin, lowerVariant: pinnedLowerVariant(plan, origin.originDate) ?? lowerKeyForDate(db, origin.originDate) }
+  const origin = originForDate(weekStart, date, mapping, plan);
+  const rotation = rotationForDay(plan, calendarDayName(origin.originDate));
+  const concrete = rotation && !origin.lowerVariant
+    ? { ...origin, lowerVariant: pinnedLowerVariant(plan, origin.originDate) ?? rotationVariantForDate(db, plan, origin.originDate) ?? undefined }
     : origin;
   const keys = new Set(bundleBlocks(concrete, plan).map((block) => block.key));
   return db.select({ block: blocks }).from(blocks).innerJoin(days, eq(days.id, blocks.dayId)).where(eq(days.date, date)).all()
-    .map((item) => item.block).filter((block) => keys.has(block.blockKey) || ((keys.has("lower_a") || keys.has("lower_b")) && ["lower_a", "lower_b"].includes(block.blockKey)));
+    .map((item) => item.block).filter((block) => keys.has(block.blockKey) || Boolean(rotation && rotation.keys.some((key) => keys.has(key)) && rotation.keys.includes(block.blockKey)));
 }
 
 function bundleIsPristine(db: TrainingDatabase, date: string, mapping: WeekMapping, plan: BlockOnePlan): boolean {
@@ -541,16 +547,17 @@ function weekSchedule(
   today: string,
 ): WeekScheduleResponse {
   assertProgramWeek(plan, weekStart);
-  const movable = new Set(movableDates(weekStart));
+  const movable = new Set(movableDates(weekStart, plan));
   const editedDates = new Set(db.select({ date: days.date }).from(days)
     .where(and(gte(days.date, weekStart), lte(days.date, addDays(weekStart, 6)), sql`${days.workoutPrescriptionJson} is not null`))
     .all().map((row) => row.date));
   const daysForWeek: WeekScheduleDay[] = Array.from({ length: 7 }, (_, offset) => addDays(weekStart, offset)).map((date) => {
     const isMovable = movable.has(date);
-    const origin = isMovable ? originForDate(weekStart, date, state.mapping) : null;
-    const pinnedLower = origin && calendarDayName(origin.originDate) === "Sunday" ? persistedLowerForDate(db, date) : null;
-    const concreteOrigin: BundleOrigin | null = origin && calendarDayName(origin.originDate) === "Sunday"
-      ? { ...origin, lowerVariant: pinnedLower ?? origin.lowerVariant ?? pinnedLowerVariant(plan, origin.originDate) ?? lowerKeyForDate(db, origin.originDate) }
+    const origin = isMovable ? originForDate(weekStart, date, state.mapping, plan) : null;
+    const rotation = origin ? rotationForDay(plan, calendarDayName(origin.originDate)) : null;
+    const pinnedLower = rotation ? persistedRotationVariantForDate(db, date, rotation.keys) : null;
+    const concreteOrigin: BundleOrigin | null = origin && rotation
+      ? { ...origin, lowerVariant: pinnedLower ?? origin.lowerVariant ?? pinnedLowerVariant(plan, origin.originDate) ?? rotationVariantForDate(db, plan, origin.originDate) ?? undefined }
       : origin;
     const bundle = concreteOrigin ? bundleBlocks(concreteOrigin, plan) : [];
     const main = bundle.find((block) => block.category === "main") ?? bundle[0];
@@ -585,7 +592,7 @@ function weekSchedule(
   });
   let undo: WeekScheduleResponse["undo"] = null;
   if (state.previous) {
-    const dates = mappingChangedDates(weekStart, state.mapping, state.previous);
+    const dates = mappingChangedDates(weekStart, state.mapping, state.previous, plan);
     const past = dates.some((date) => date <= today);
     const edited = dates.some((date) => editedDates.has(date));
     const recorded = dates.some((date) => !bundleIsPristine(db, date, state.mapping, plan));
@@ -606,12 +613,12 @@ function weekSchedule(
   };
 }
 
-function persistedLowerForDate(db: TrainingDatabase, date: string): "lower_a" | "lower_b" | null {
+function persistedRotationVariantForDate(db: TrainingDatabase, date: string, keys: string[]): string | null {
   const row = db.select({ key: blocks.blockKey }).from(blocks).innerJoin(days, eq(days.id, blocks.dayId))
-    .where(and(eq(days.date, date), sql`${blocks.blockKey} in ('lower_a','lower_b')`,
+    .where(and(eq(days.date, date), inArray(blocks.blockKey, keys),
       sql`(${blocks.sessionPrescriptionJson} is not null or ${blocks.status}<>'not_started' or ${blocks.startedAt} is not null or ${blocks.completedAt} is not null or ${blocks.replacement} is not null or trim(coalesce(${blocks.note},''))<>'' or exists(select 1 from sets s where s.block_id=${blocks.id}) or exists(select 1 from activities a where a.block_id=${blocks.id}))`))
     .orderBy(asc(blocks.id)).limit(1).get();
-  return row?.key as "lower_a" | "lower_b" | undefined ?? null;
+  return row?.key ?? null;
 }
 
 export function getWeekSchedule(weekStart: string, suppliedDb?: TrainingDatabase, today = chicagoDate()): WeekScheduleResponse {
@@ -653,27 +660,27 @@ export function adjustWeek(
         throw new Error("Both dates must be in the selected program week.");
       }
       if (input.fromDate <= today || input.toDate <= today) throw new Error("Only future training can be swapped.");
-      const allowed = new Set(movableDates(input.weekStart));
+      const allowed = new Set(movableDates(input.weekStart, plan));
       if (!allowed.has(input.fromDate) || !allowed.has(input.toDate)) throw new Error("That day is fixed and cannot be swapped.");
       const edited = db.select({ date: days.date }).from(days).where(and(inArray(days.date, [input.fromDate, input.toDate]), sql`${days.workoutPrescriptionJson} is not null`)).all();
       if (edited.length) throw new Error("One of these days has a one-day workout edit. Restore it before adjusting the week.");
       if (!bundleIsPristine(db, input.fromDate, state.mapping, plan) || !bundleIsPristine(db, input.toDate, state.mapping, plan)) {
         throw new Error("One of these days is no longer available. Choose again.");
       }
-      const expanded = expandedMapping(input.weekStart, state.mapping);
+      const expanded = expandedMapping(input.weekStart, state.mapping, plan);
       for (const date of [input.fromDate, input.toDate]) {
         const origin = expanded[date];
-        if (calendarDayName(origin.originDate) === "Sunday" && !origin.lowerVariant) {
-          expanded[date] = { ...origin, lowerVariant: pinnedLowerVariant(plan, origin.originDate) ?? lowerKeyForDate(db, origin.originDate) };
+        if (rotationForDay(plan, calendarDayName(origin.originDate)) && !origin.lowerVariant) {
+          expanded[date] = { ...origin, lowerVariant: pinnedLowerVariant(plan, origin.originDate) ?? rotationVariantForDate(db, plan, origin.originDate) ?? undefined };
         }
       }
-      previous = compactMapping(input.weekStart, expanded);
+      previous = compactMapping(input.weekStart, expanded, plan);
       [expanded[input.fromDate], expanded[input.toDate]] = [expanded[input.toDate], expanded[input.fromDate]];
-      next = compactMapping(input.weekStart, expanded);
+      next = compactMapping(input.weekStart, expanded, plan);
       changedDates = [input.fromDate, input.toDate];
     } else {
       if (!state.previous) throw new Error("There is no swap available to undo.");
-      changedDates = mappingChangedDates(input.weekStart, state.mapping, state.previous);
+      changedDates = mappingChangedDates(input.weekStart, state.mapping, state.previous, plan);
       if (changedDates.some((date) => date <= today)) throw new Error("Undo is no longer available because a date has passed.");
       const edited = db.select({ date: days.date }).from(days).where(and(inArray(days.date, changedDates), sql`${days.workoutPrescriptionJson} is not null`)).all();
       if (edited.length) throw new Error("Undo is no longer available because a date has a one-day workout edit.");
@@ -1032,11 +1039,12 @@ export function getWeeklyReport(from: string, to: string, suppliedDb?: TrainingD
 
 export function getProgram(suppliedDb?: TrainingDatabase): { program: BlockOnePlan; lowerVariants: PlanBlock[] } {
   const program = activePlan(readyDb(suppliedDb));
-  return { program, lowerVariants: (["lower_a", "lower_b"] as const).map((key) => dayBlocks("Sunday", key, program).find((block) => block.key === key)!) };
+  return { program, lowerVariants: planRotations(program).flatMap((rotation) => rotation.variants) };
 }
 
 export function getExport(suppliedDb?: TrainingDatabase) {
   const db = readyDb(suppliedDb);
+  const exportedPlans = new Map(db.select().from(programs).all().map((row) => [row.id, parseJson<BlockOnePlan>(row.planJson, blockOnePlan)]));
   return {
     exportedAt: new Date().toISOString(),
     programs: db.select().from(programs).all().map((row) => ({ ...row, plan: parseJson(row.planJson, {}), planJson: undefined })),
@@ -1055,8 +1063,8 @@ export function getExport(suppliedDb?: TrainingDatabase) {
     })),
     weekAdjustments: db.select().from(weekAdjustments).orderBy(asc(weekAdjustments.weekStart)).all().map((row) => ({
       ...row,
-      mapping: parseWeekMapping(parseJson(row.mappingJson, null), row.weekStart),
-      previousMapping: row.previousMappingJson ? parseWeekMapping(parseJson(row.previousMappingJson, null), row.weekStart) : null,
+      mapping: parseWeekMapping(parseJson(row.mappingJson, null), row.weekStart, exportedPlans.get(row.programId)),
+      previousMapping: row.previousMappingJson ? parseWeekMapping(parseJson(row.previousMappingJson, null), row.weekStart, exportedPlans.get(row.programId)) : null,
       mappingJson: undefined,
       previousMappingJson: undefined,
     })),

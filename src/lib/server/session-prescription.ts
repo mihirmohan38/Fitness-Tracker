@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { BlockOnePlan, PlanBlock } from "@/data/block-1";
 import type { ActivityEntry, PrescriptionActivity, SessionPrescriptionInput, SessionPrescriptionSnapshot, SetEntry } from "@/lib/contracts";
 import { editableTargetSchema, exerciseGuidanceSchema, sessionPrescriptionSchema } from "./validation";
-import { dayBlocks } from "@/lib/week-schedule";
+import { planRotations } from "@/lib/week-schedule";
 
 export class WorkoutConflictError extends Error {
   constructor(message = "Workout changed in another tab. Review the updated order.", public code = "STALE_WORKOUT", public slotId?: string) { super(message); }
@@ -15,7 +15,7 @@ export function requiredSessionChangesComplete(snapshot: SessionPrescriptionSnap
 }
 
 export function programExerciseLibrary(plan: BlockOnePlan): PrescriptionActivity[] {
-  const variants = (plan as BlockOnePlan & { lowerVariants?: PlanBlock[] }).lowerVariants ?? dayBlocks("Sunday", "lower_b", plan);
+  const variants = planRotations(plan).flatMap((rotation) => rotation.variants);
   return [...new Map([...Object.values(plan.schedule).flat(), ...variants].flatMap((block) => block.activities).filter((activity) => activity.type === "exercise").map((activity) => [activity.key, activity])).values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
