@@ -158,6 +158,9 @@ until a user session existed.
 
 ### 9. New profiles start with the published Block 1 program
 
+Superseded: new profiles now start with no plan. See decision 5 of
+[PER-USER-PLANS-TDD.md](PER-USER-PLANS-TDD.md).
+
 Until per-user plan authoring exists, `profile:invite` publishes the current
 program into the new profile so the app is usable on first sign-in.
 
@@ -195,4 +198,7 @@ maintenance window.
 
 - Time zone. "Today" is computed in `America/Chicago` for everyone. A profile
   in another zone needs a per-profile setting; not addressed here.
+  (Resolved: the zone now comes from the plan; see
+  [PER-USER-PLANS-TDD.md](PER-USER-PLANS-TDD.md).)
 - Whether a new profile should start with Block 1 (decision 9) or empty.
+  (Resolved: empty; see [PER-USER-PLANS-TDD.md](PER-USER-PLANS-TDD.md).)

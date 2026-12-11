@@ -92,9 +92,20 @@ pnpm profile:claim-owner owner@example.com
 
 # Invite someone. They can then sign in with this email.
 pnpm profile:invite person@example.com "Display Name"
+
+# Save a plan for them and make it active (needs only DIRECT_URL).
+pnpm profile:publish-plan person@example.com path/to/plan.json
+pnpm profile:publish-plan person@example.com --block-1
 ```
 
 Claim the owner before inviting the owner's email.
+
+An invited profile starts with no plan; the app shows "No plan yet" until one
+is saved. `--block-1` saves the built-in Block 1; unlike a plan file, it does
+not move untouched future days already stored under another plan (for example
+by a week swap), so those days keep showing that plan. A person can also save their
+own plan with `POST /api/program`. Plan format:
+[PLAN-FORMAT.md](PLAN-FORMAT.md).
 
 Supabase's built-in email sender allows only a few messages per hour; set up
 custom SMTP before inviting many people.

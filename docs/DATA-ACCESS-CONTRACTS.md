@@ -46,6 +46,17 @@ Runtime reads no longer seed programs; initialize and publish them explicitly.
 These hosted contracts require an isolated `TEST_DATABASE_URL`; a skipped
 PostgreSQL suite does not validate hosted behavior.
 
+For a profile with no saved plan, reads that need the active plan return
+`404 NO_PROGRAM`. That is an expected state, not a failure.
+
+### Page-render read
+
+The Today, Program, and Review pages call the repository read `getTodayDate`
+once per server render, through `requestToday()`, to get today's date in the
+active plan's time zone. It is not a GET route, so it is not in the registry.
+It must stay one read-only statement. `tests/postgres/custom-plan.test.ts`
+checks the statement count; it does not yet check for writes.
+
 ## Required test coverage
 
 `tests/backend/read-route-inventory.test.ts` discovers GET route files and

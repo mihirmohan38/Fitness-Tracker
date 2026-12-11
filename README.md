@@ -55,6 +55,8 @@ The project includes an [environment template](.env.example) and a [deployment g
 
 - [Product design](docs/PRODUCT-DESIGN.md)
 - [Multi-user profiles design](docs/MULTI-USER-TDD.md)
+- [Per-user plans design](docs/PER-USER-PLANS-TDD.md)
+- [Training plan format](docs/PLAN-FORMAT.md)
 - [UX specification](docs/UX-SPEC.md)
 - [Block 1 program](docs/PROGRAM-BLOCK-1.md)
 - [UX acceptance criteria](docs/UX-ACCEPTANCE.md)
