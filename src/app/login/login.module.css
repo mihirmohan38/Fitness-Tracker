@@ -1,0 +1,6 @@
+.shell { max-width:480px; padding-top:72px; }
+.form { display:grid; gap:12px; padding-top:24px; border-top:1px solid var(--line); }
+.input { min-height:56px; width:100%; padding:12px 14px; border:1px solid var(--line-strong); border-radius:0; background:transparent; color:var(--ink); font-size:1.0625rem; }
+.alternate { margin-top:16px; padding-top:16px; border-top:1px solid var(--line); }
+.message { margin-bottom:24px; padding:14px 0; border-top:1px solid var(--line-strong); font-size:.9375rem; }
+.messageLabel { margin-bottom:4px; color:var(--ink-muted); font-size:.75rem; font-weight:650; letter-spacing:.12em; text-transform:uppercase; }

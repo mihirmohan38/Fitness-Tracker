@@ -43,6 +43,11 @@ export async function request<T>(url: string, body?: unknown, signal?: AbortSign
   const decoded = await responseBody(response);
   if (!response.ok) {
     const details = decoded.validJson ? apiErrorDetails(decoded.value) : null;
+    if (response.status === 401 && details?.code === "UNAUTHENTICATED" && typeof window !== "undefined") {
+      // The session ended. Return to sign-in and come back to this screen afterwards.
+      const next = `${window.location.pathname}${window.location.search}`;
+      window.location.assign(next === "/" ? "/login" : `/login?next=${encodeURIComponent(next)}`);
+    }
     throw new RequestError(details?.message ?? fallbackRequestMessage(response.status), response.status, details?.code);
   }
   if (response.status === 204) return undefined as T;
