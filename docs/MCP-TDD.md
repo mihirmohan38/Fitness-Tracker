@@ -82,7 +82,8 @@ the endpoint and metadata answer 404. A deployment without a database answers
 
 ### 5. Tools wrap exactly one runtime function each, with the token's profile first
 
-`src/lib/server/mcp/tools.ts` defines the nine tools. `executeTool` resolves
+`src/lib/server/mcp/tools.ts` defines the nine tools (sixteen since the daily
+numbers tools were added; see [DAILY-NUMBERS-TDD.md](DAILY-NUMBERS-TDD.md)). `executeTool` resolves
 the profile from the verified token, parses the arguments with the tool's zod
 schema, then calls `run(args, profileId, runtime)`. Every read goes through
 `runtime-training-data`, so the existing budgeted repository reads and their

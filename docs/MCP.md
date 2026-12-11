@@ -1,7 +1,8 @@
 # MCP server
 
 A person can connect their own Claude or ChatGPT to their Training Log. The
-AI can then read their training data and save training plans for them. It is
+AI can then read their training data, save training plans for them, and
+record their food, steps and daily targets ([DAILY-NUMBERS.md](DAILY-NUMBERS.md)). It is
 a remote MCP (Model Context Protocol) server inside this app, at:
 
 ```
@@ -27,17 +28,27 @@ a consent screen. The AI only ever sees that person's data. Design:
 | `get_plan_format` | The full text of [PLAN-FORMAT.md](PLAN-FORMAT.md). | No |
 | `validate_plan` | Checks a plan against every rule; never saves. | No |
 | `save_plan` | Saves a plan and makes it active, as `POST /api/program` does. | Yes |
+| `get_daily_numbers` | Steps, summed food and targets for 1–14 days (default: the 7 days ending today). Unrecorded days are nulls. | No |
+| `get_food_entries` | One day's food entries with their ids, oldest first. Defaults to today. | No |
+| `log_food` | Records one food entry: label, calories, protein, carbs and fat. The model is told to estimate honestly, say so, log one entry per meal or item, never invent meals and ask about portions. | Yes (not idempotent) |
+| `update_food_entry` | Corrects the given fields of one entry by id. | Yes |
+| `delete_food_entry` | Deletes one entry by id. | Yes (destructive) |
+| `set_steps` | Records a day's step count, replacing that day's number (source `assistant`). | Yes |
+| `set_daily_targets` | Sets or clears daily targets; omitted targets are unchanged. The model is told to confirm first and give no medical or dietary advice. | Yes |
 
 All dates are `YYYY-MM-DD` in the active plan's time zone. Errors come back as
 tool errors with the same codes and wording as the HTTP API (`NO_PROGRAM`,
 `BEFORE_PROGRAM_START`, `INVALID_PLAN` with its issues, `PLAN_CONFLICT`,
-`INVALID_INPUT`).
+`INVALID_INPUT`, `DATE_OUT_OF_RANGE`, `NOT_FOUND`). Daily numbers can be
+written for dates from 400 days before today to 1 day after it.
 
 ## What the AI can and cannot access
 
 It can read the signed-in person's plan, schedule, recorded workouts, sets,
-activities, notes, symptom notes and weekly reviews, and save new plans for
-them. A saved plan becomes active at once; recorded training is never changed.
+activities, notes, symptom notes, weekly reviews, steps, food entries and
+daily targets; save new plans for them; and add, correct and delete their food
+entries, record their steps and set their daily targets. A saved plan becomes
+active at once; recorded training is never changed.
 
 It cannot log, edit or delete workouts, sets or notes, swap days, read
 anyone else's data, or act as anyone but the person who approved it. The
@@ -147,6 +158,8 @@ Account and workspace policies decide who can add custom servers. Source:
   OAuth grant (it has a `client_id`) and belongs to an invited person. A
   browser session token is refused.
 - No workout logging, swaps or edits through MCP.
+- Food numbers logged through MCP are the AI's estimates; the app cannot tell
+  them from weighed numbers.
 - Local development (no `DATABASE_URL`) has no sign-in, so `/api/mcp` and
   the metadata return 404 there. To try it, run in hosted mode against a
   Supabase project with the OAuth server enabled.

@@ -13,6 +13,7 @@ It deliberately does not coach, prescribe progression, or generate plan changes.
 - Displays prior performance alongside the current prescription
 - Includes a guided two-round flexibility timer and post-set rest timer
 - Provides history, a read-only program view, weekly review, and JSON export
+- Keeps a few daily numbers against personal targets: steps (from an iPhone Shortcuts automation or entered by hand) and calorie and macro totals (logged by your AI assistant), shown as one line on Today and a compact table in the weekly review. It is not a food tracker.
 
 ## Run locally
 
@@ -51,7 +52,7 @@ Local development uses SQLite and stores its database at `data/training-log.db`.
 
 The project includes an [environment template](.env.example) and a [deployment guide](docs/DEPLOYMENT.md). Local development stays on SQLite with a single implicit profile and no sign-in. When `DATABASE_URL` is configured, hosted API requests persist to Supabase Postgres instead, and the app requires sign-in: it is invite-only, and each person sees only their own program and training evidence. See the deployment guide for inviting people.
 
-A hosted deployment also serves a remote MCP server at `/api/mcp`, so each person can connect their own Claude or ChatGPT to read their training data and save training plans. See [docs/MCP.md](docs/MCP.md).
+A hosted deployment also serves a remote MCP server at `/api/mcp`, so each person can connect their own Claude or ChatGPT to read their training data, save training plans, and record food, steps and daily targets. See [docs/MCP.md](docs/MCP.md) and [docs/DAILY-NUMBERS.md](docs/DAILY-NUMBERS.md).
 
 ## Project documents
 
@@ -61,6 +62,8 @@ A hosted deployment also serves a remote MCP server at `/api/mcp`, so each perso
 - [Training plan format](docs/PLAN-FORMAT.md)
 - [MCP server: setup and use](docs/MCP.md)
 - [MCP server design](docs/MCP-TDD.md)
+- [Daily numbers: setup, iPhone Shortcut and privacy](docs/DAILY-NUMBERS.md)
+- [Daily numbers design](docs/DAILY-NUMBERS-TDD.md)
 - [UX specification](docs/UX-SPEC.md)
 - [Block 1 program](docs/PROGRAM-BLOCK-1.md)
 - [UX acceptance criteria](docs/UX-ACCEPTANCE.md)

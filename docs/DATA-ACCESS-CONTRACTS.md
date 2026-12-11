@@ -38,11 +38,16 @@ also checks that:
 | `/api/export` | Full export | Enforced | 7 | 1 vs 20 stored days |
 | `/api/today` | Today | Enforced | 3 | Virtual vs materialized day |
 | `/api/blocks/[id]` | Block detail | Enforced | 3 | Sparse vs dense history and exercise library |
+| `/api/daily` | Daily numbers | Enforced | 1 | 1 day with no entries vs 14 days with 70 entries |
 
 Program, Week Schedule, and Block Detail have executable total-query and
 no-write contracts in `tests/postgres/workout-execution.test.ts`. Block Detail
 loads context, current evidence, and all exercise memory in three statements.
 Runtime reads no longer seed programs; initialize and publish them explicitly.
+Daily Numbers (`getDailyNumbers` in `src/lib/server/daily-numbers/postgres.ts`)
+is one statement that joins the requested dates to steps, food summed by date
+and targets; its contract is in `tests/postgres/daily-numbers.test.ts`.
+`getFoodEntries` (MCP only) is also one statement.
 These hosted contracts require an isolated `TEST_DATABASE_URL`; a skipped
 PostgreSQL suite does not validate hosted behavior.
 
@@ -62,9 +67,10 @@ checks the statement count; it does not yet check for writes.
 `/api/mcp` exports only POST, so it is not in the GET registry. Each MCP tool
 calls the same repository function as its API counterpart (`getToday`,
 `getWeekSchedule`, `getHistory`, `getWeeklyReport`, `getProgram`,
-`publishProgram`), so the budgets above apply per call; no tool has SQL of
-its own. `get_today` and `get_week_schedule` add the one-statement
-`getTodayDate` read when no date is given. `get_history` returns at most 50
+`publishProgram`, `getDailyNumbers`, `getFoodEntries` and the daily-numbers
+writes), so the budgets above apply per call; no tool has SQL of its own.
+`get_today`, `get_week_schedule`, `get_daily_numbers` and `get_food_entries`
+add the one-statement `getTodayDate` read when no date is given. `get_history` returns at most 50
 days. Each MCP request also makes one profile lookup
 (`profiles.auth_user_id`), as `requireUser()` does for API requests.
 `tests/backend/profile-scope.test.ts` checks which functions each tool calls.

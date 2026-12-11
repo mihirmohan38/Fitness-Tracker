@@ -96,6 +96,10 @@ pnpm profile:invite person@example.com "Display Name"
 # Save a plan for them and make it active (needs only DIRECT_URL).
 pnpm profile:publish-plan person@example.com path/to/plan.json
 pnpm profile:publish-plan person@example.com --block-1
+
+# Create (or replace) the token their iPhone steps automation uses (needs only DIRECT_URL).
+# Printed once; only its hash is stored.
+pnpm profile:ingest-token person@example.com
 ```
 
 Claim the owner before inviting the owner's email.
@@ -118,3 +122,12 @@ connect their own Claude or ChatGPT. It needs Supabase Auth's OAuth 2.1 server
 dynamic client registration on) and no new environment variables. Until that
 is enabled, `/api/mcp` answers 401. Setup, checks and limits:
 [MCP.md](MCP.md).
+
+## Daily numbers
+
+Steps, food and targets need migration
+`supabase/migrations/20261212090000_daily_numbers.sql` (`pnpm
+db:migrate:production`) before the code that uses them is deployed. The
+iPhone automation posts to `<SITE_URL>/api/ingest/steps` with a per-person
+token from `pnpm profile:ingest-token <email>`; no new environment variables.
+Setup and the Shortcut: [DAILY-NUMBERS.md](DAILY-NUMBERS.md).
