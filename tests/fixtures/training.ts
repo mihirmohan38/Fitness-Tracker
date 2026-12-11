@@ -1,16 +1,22 @@
-import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test';
+import { expect, test, type APIRequestContext, type ConsoleMessage, type Locator, type Page } from '@playwright/test';
 import type { TodayResponse, TrainingBlock } from '../../src/lib/contracts';
 
 export const monday = '2026-09-07';
 export const friday = '2026-09-11';
 
 const browserErrors = new WeakMap<Page, string[]>();
+const expectedConsoleErrors = new WeakMap<Page, (message: ConsoleMessage) => boolean>();
 test.beforeEach(async ({ page }) => {
   const errors: string[] = [];
   browserErrors.set(page, errors);
   page.on('pageerror', error => errors.push(error.message));
-  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  page.on('console', message => { if (message.type() === 'error' && !expectedConsoleErrors.get(page)?.(message)) errors.push(message.text()); });
 });
+
+/** For a test that fails a request on purpose: the browser logs that response as a console error. Page errors still fail. */
+export function expectConsoleErrors(page: Page, expected: (message: ConsoleMessage) => boolean) {
+  expectedConsoleErrors.set(page, expected);
+}
 test.afterEach(async ({ page }) => {
   expect(browserErrors.get(page) ?? [], 'Browser console and page errors').toEqual([]);
 });

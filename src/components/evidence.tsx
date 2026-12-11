@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRef, useState } from "react";
 import type { HistoryDay, HistoryResponse, PrescriptionActivity, SessionActivitySlot, TrainingBlock, WeeklyReportResponse } from "@/lib/contracts";
 import { downloadJson, useResource } from "@/lib/client/api";
-import { chicagoDate, clock, dateLabel, loadLabel, target, weekRange } from "@/lib/client/format";
+import { clock, dateLabel, loadLabel, target, todayIn, weekRange } from "@/lib/client/format";
 import { ErrorNotice, Loading, PageShell, ResourceError, Status } from "@/components/ui";
 import { DailyNumbersTable } from "@/components/daily-numbers";
 import { movedFrom } from "@/lib/client/week-adjustment";
@@ -29,8 +29,9 @@ export function HistoryDetail({ date }: { date: string }) {
   return <PageShell title={dateLabel(date)} subtitle="Prescription and recorded work"><Link className="text-button" href="/history">Back to history</Link>{error ? <ErrorNotice message={error} retry={reload} /> : !data ? <Loading /> : !data.days.length ? <p className="empty-state">No session is recorded for this date.</p> : data.days[0].blocks.map((block) => <BlockEvidence key={block.id} block={block} />)}</PageShell>;
 }
 
-/** `today` comes from the server, in the profile's time zone. */
-export function Review({ today }: { today?: string }) {
+/** Today is this device's date in the plan's `timeZone`, which the server supplies. */
+export function Review({ timeZone }: { timeZone?: string }) {
+  const [today] = useState(() => todayIn(timeZone));
   const [range, setRange] = useState(() => weekRange(today));
   const [from, setFrom] = useState(range.from);
   const [to, setTo] = useState(range.to);
@@ -39,7 +40,7 @@ export function Review({ today }: { today?: string }) {
   const exporting = useRef(false);
   async function exportData(all = false) { if (exporting.current) return; exporting.current = true; setExportMessage("Preparing JSON…"); setExportError(""); try { await downloadJson(all ? "/api/export" : `/api/reports/weekly?from=${range.from}&to=${range.to}`, all ? "training-log-export.json" : `training-week-${range.from}.json`); setExportMessage(all ? "All training data exported." : "Week JSON exported."); } catch (reason) { setExportMessage(""); setExportError(`Export not completed. ${(reason as Error).message}`); } finally { exporting.current = false; } }
   const { data, error, errorCode, reload } = useResource<WeeklyReportResponse>(`/api/reports/weekly?from=${range.from}&to=${range.to}`);
-  const upcoming = data?.sessions.filter((day) => day.date > (today ?? chicagoDate())).flatMap((day) => day.blocks).filter((block) => block.required && block.status === "not_started").length ?? 0;
+  const upcoming = data?.sessions.filter((day) => day.date > today).flatMap((day) => day.blocks).filter((block) => block.required && block.status === "not_started").length ?? 0;
   return <PageShell title="Weekly review" subtitle={data ? `${data.program.name} · Week ${data.program.weekNumber}${data.program.isCalibration ? " · Calibration" : ""}` : "Your training evidence"} wide>
     <form className={styles.range} onSubmit={(event) => { event.preventDefault(); setRange({ from, to }); }}><label><span>From</span><input type="date" required value={from} max={to} onChange={(event) => setFrom(event.target.value)} /></label><label><span>To</span><input type="date" required value={to} min={from} onChange={(event) => setTo(event.target.value)} /></label><button className="button secondary">View period</button></form>
     {error ? <ResourceError message={error} code={errorCode} retry={reload} /> : !data ? <Loading label="Preparing your evidence…" /> : <>
@@ -52,7 +53,7 @@ export function Review({ today }: { today?: string }) {
       <DailyNumbersTable from={range.from} to={range.to} />
       {!!data.missingCalibrationFields.length && <section><h2 className={styles.sectionLabel}>Missing calibration details</h2><ul className="plain-list">{data.missingCalibrationFields.map((entry, index) => { const block = data.sessions.flatMap((day) => day.blocks).find((b) => b.id === entry.blockId); const activity = block && blockActivities(block).find((candidate) => candidate.key === entry.exerciseKey); return <li key={index}><strong>{activity?.name ?? entry.exerciseKey.replaceAll("_", " ")}, set {entry.setNumber}</strong><p className="small muted">{dateLabel(entry.date, "short")} · {entry.fields.map((field) => ({ rir: "RIR", restSeconds: "Rest", loadValue: "Load", bandLabel: "Band name" }[field] ?? field.replaceAll("_", " "))).join(", ")} not recorded</p></li>; })}</ul></section>}
       {!!data.symptomNotes.length && <section><h2 className={styles.sectionLabel}>Symptom check-ins</h2><ul className="plain-list">{data.symptomNotes.map((entry, i) => <li key={i}><strong>{dateLabel(entry.date, "short")} · {entry.timing.replaceAll("_", " ")}</strong><p>Severity {entry.severity ?? "not recorded"}{entry.severity !== null ? "/10" : ""}{entry.note ? ` · ${entry.note}` : ""}</p></li>)}</ul></section>}
-      <section className={styles.sessionList}><h2 className={styles.sectionLabel}>Sessions</h2>{!data.sessions.length ? <div className="empty-state"><p className="muted">No training has been recorded in this period.</p><Link className="button secondary" href="/">Go to Today</Link></div> : data.sessions.map((day: HistoryDay) => <section className={styles.session} key={day.date}><h2>{dateLabel(day.date)}</h2>{day.date > (today ?? chicagoDate()) && <p className="muted small">Upcoming prescribed work</p>}{day.blocks.map((block) => <BlockEvidence key={block.id} block={block} />)}</section>)}</section>
+      <section className={styles.sessionList}><h2 className={styles.sectionLabel}>Sessions</h2>{!data.sessions.length ? <div className="empty-state"><p className="muted">No training has been recorded in this period.</p><Link className="button secondary" href="/">Go to Today</Link></div> : data.sessions.map((day: HistoryDay) => <section className={styles.session} key={day.date}><h2>{dateLabel(day.date)}</h2>{day.date > today && <p className="muted small">Upcoming prescribed work</p>}{day.blocks.map((block) => <BlockEvidence key={block.id} block={block} />)}</section>)}</section>
     </>}
   </PageShell>;
 }

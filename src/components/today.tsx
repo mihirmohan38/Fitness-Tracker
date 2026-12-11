@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import type { TodayResponse, TrainingBlock } from "@/lib/contracts";
 import { request, useResource } from "@/lib/client/api";
-import { blockHref, chicagoDate, dateLabel, target } from "@/lib/client/format";
+import { blockHref, dateLabel, target, todayIn } from "@/lib/client/format";
 import { ErrorNotice, Loading, Modal, Navigation, ResourceError } from "@/components/ui";
 import { TrainingWeek } from "@/components/training-week";
 import { trainingFocus } from "@/lib/client/training-week";
@@ -13,8 +13,9 @@ import { DailyNumbersLine } from "@/components/daily-numbers";
 import { canEditDayWorkout, DayWorkoutEditor, dayWorkoutProvenance, type DayWorkoutIntent } from "@/components/day-workout-editor";
 import styles from "./today.module.css";
 
-export function Today({ initialDate }: { initialDate?: string }) {
-  const [date, setDate] = useState(() => initialDate ?? chicagoDate());
+/** `initialDate` is the `?date=` the page was opened with; otherwise today is this device's date in the plan's `timeZone`. */
+export function Today({ initialDate, timeZone }: { initialDate?: string; timeZone?: string }) {
+  const [date, setDate] = useState(() => initialDate ?? todayIn(timeZone));
   const { data, setData, error, errorCode, reload } = useResource<TodayResponse>(`/api/today?date=${date}`);
   const [preview, setPreview] = useState<TrainingBlock | null>(null);
   const [workoutIntent, setWorkoutIntent] = useState<DayWorkoutIntent | null>(null);
@@ -44,7 +45,7 @@ export function Today({ initialDate }: { initialDate?: string }) {
   const scheduled = currentData && [currentData.mainBlock, ...currentData.laterBlocks, ...currentData.optionalBlocks, ...currentData.completedBlocks].find((block) => block?.category === "main");
   const focus = scheduled ? trainingFocus(scheduled.name) : undefined;
   const blocks = currentData ? [currentData.mainBlock, ...currentData.laterBlocks, ...currentData.optionalBlocks, ...currentData.completedBlocks].filter((block): block is TrainingBlock => Boolean(block)) : [];
-  const editableDay = Boolean(currentData && date >= (currentData.weekSchedule.today ?? chicagoDate()));
+  const editableDay = Boolean(currentData && date >= currentData.weekSchedule.today);
   return <><main className={styles.today}>
     <header className={styles.header}><p className={styles.brand}>FORM</p><div className={styles.headerRule} /></header>
     <section className={styles.context} aria-label="Training day"><p>{dateLabel(date)}</p><span>{subtitle}</span>{focus && <span className={styles.focus} aria-label="Training focus">{focus}</span>}</section>
