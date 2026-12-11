@@ -53,3 +53,9 @@
   .day > summary { grid-template-columns: minmax(6.2rem, .72fr) minmax(0, 1.28fr) 16px; gap: 10px; }
   .block { padding-left: 14px; }
 }
+
+/* A queue plan: the ordered queue, then the workouts fixed to a weekday. Same rules and rows as the weekday list. */
+.section + .section { margin-top: 40px; }
+.sectionTitle { margin-bottom: 12px; }
+.queue { margin: 0; padding: 0; list-style: none; }
+.queue > li:not(:last-child) > .day { border-bottom: 0; }

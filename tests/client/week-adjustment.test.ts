@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { WeekScheduleDay, WeekScheduleResponse } from "../../src/lib/contracts";
-import { adjustmentDayName, adjustmentError, bundleNames, movedFrom, secondaryWork, swapReceipt, unavailableCopy, undoUnavailableCopy } from "../../src/lib/client/week-adjustment";
+import { adjustmentDayName, adjustmentError, bundleNames, canAdjustWeek, movedFrom, secondaryWork, swapReceipt, unavailableCopy, undoUnavailableCopy } from "../../src/lib/client/week-adjustment";
 
 const recovery: WeekScheduleDay = {
   date: "2026-09-09", dayName: "Wednesday", focus: "Recovery", canSwap: true, unavailableReason: null,
@@ -57,4 +57,13 @@ test("conflict, eligibility, and uncertain mutation results require fresh review
   assert.equal(adjustmentError(400), "One of these days is no longer available. Choose again.");
   assert.equal(adjustmentError(500), "Could not confirm the change. Reload this week before trying again.");
   assert.equal(adjustmentError(), adjustmentError(500));
+});
+
+test("a queue plan's week offers no swaps, and says why in words", () => {
+  const queueDay = (date: string): WeekScheduleDay => ({ date, dayName: "Monday", focus: "Open", canSwap: false, unavailableReason: "queue_plan", movableBundle: null, anchoredBlocks: [], queue: { status: "open", blocks: [] } });
+  const schedule: WeekScheduleResponse = { program: { id: "queue", name: "Queue", version: "v1", startsOn: "2026-12-13", weekNumber: 1, totalWeeks: 8, isCalibration: false }, weekStart: "2026-12-13", weekEnd: "2026-12-19", today: "2026-12-14", revision: 0, days: [queueDay("2026-12-14"), queueDay("2026-12-15")], undo: null };
+  assert.equal(canAdjustWeek(schedule), false);
+  assert.equal(unavailableCopy(queueDay("2026-12-15")), "Queue plan: workouts have no fixed days");
+  assert.equal(canAdjustWeek({ ...schedule, days: [recovery] }), true, "a weekly plan's week can be adjusted");
+  assert.equal(canAdjustWeek({ ...schedule, days: [{ ...recovery, canSwap: false, unavailableReason: "past_or_today" }] }), true, "a weekly week with nothing left to swap still opens, as before");
 });

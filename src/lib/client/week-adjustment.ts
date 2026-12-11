@@ -20,6 +20,7 @@ export function unavailableCopy(day: WeekScheduleDay, sourceDate?: string): stri
   if (day.unavailableReason === "bundle_started") return "Training already started or recorded";
   if (day.unavailableReason === "fixed_day") return day.dayName === "Tuesday" ? "Fixed: linked next-morning knee check" : "Fixed class day";
   if (day.unavailableReason === "other_plan") return "Follows a different plan";
+  if (day.unavailableReason === "queue_plan") return "Queue plan: workouts have no fixed days";
   return null;
 }
 
@@ -41,4 +42,9 @@ export function adjustmentError(status?: number): string {
   if (status === 409) return "This week changed. Review it again before swapping.";
   if (status === 400) return "One of these days is no longer available. Choose again.";
   return "Could not confirm the change. Reload this week before trying again.";
+}
+
+/** A queue plan has no swaps: every day of its week says so, and Today offers no Adjust week. */
+export function canAdjustWeek(schedule: WeekScheduleResponse): boolean {
+  return !schedule.days.length || !schedule.days.every((day) => day.unavailableReason === "queue_plan");
 }

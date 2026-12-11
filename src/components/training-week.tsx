@@ -2,15 +2,16 @@
 
 import type { WeekScheduleResponse } from "@/lib/contracts";
 import type { ProgramSummary } from "@/lib/contracts";
-import { chicagoDate, dateLabel } from "@/lib/client/format";
+import { dateLabel } from "@/lib/client/format";
 import { adjacentTrainingWeek, trainingFocus, trainingWeek, weekDays } from "@/lib/client/training-week";
 import { request } from "@/lib/client/api";
+import { canAdjustWeek } from "@/lib/client/week-adjustment";
 import { WeekAdjustment } from "@/components/week-adjustment";
 
 export function TrainingWeek({ date, plan, schedule, onChange, disabled, onBusyChange, onScheduleChange }: { date: string; plan: Pick<ProgramSummary, "startsOn">; schedule: WeekScheduleResponse; onChange: (date: string) => void; disabled: boolean; onBusyChange: (busy: boolean) => void; onScheduleChange: () => Promise<void> }) {
   const week = trainingWeek(date, plan.startsOn);
   const url = `/api/week-adjustments?weekStart=${week.dates[0]}`;
-  const today = schedule.today ?? chicagoDate();
+  const today = schedule.today;
   const monthDay = (value: string) => new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" }).format(new Date(`${value}T12:00:00Z`));
   async function refreshSchedule() { return request<WeekScheduleResponse>(url); }
   async function changed() { await onScheduleChange(); }
@@ -21,7 +22,7 @@ export function TrainingWeek({ date, plan, schedule, onChange, disabled, onBusyC
       const focus = scheduledDay ? trainingFocus(scheduledDay.focus) : null;
       return <button key={value} className="week-day" aria-label={`${dateLabel(value)}${focus ? ` · ${focus}` : ""}`} aria-pressed={date === value} aria-current={value === today ? "date" : undefined} disabled={disabled} onClick={() => onChange(value)}><span className="week-day-name">{weekDays[index].slice(0, 3)}</span><strong>{Number(value.slice(-2))}</strong><span className="week-day-focus">{scheduledDay ? trainingFocus(scheduledDay.focus, true) : "—"}</span><span className="week-today">{value === today ? "Today" : "\u00a0"}</span></button>;
     })}</div>
-    <WeekAdjustment key={schedule.weekStart} schedule={schedule} disabled={disabled} onBusyChange={onBusyChange} onSaved={changed} reloadSchedule={refreshSchedule} />
+    {canAdjustWeek(schedule) && <WeekAdjustment key={schedule.weekStart} schedule={schedule} disabled={disabled} onBusyChange={onBusyChange} onSaved={changed} reloadSchedule={refreshSchedule} />}
     {date !== today && today >= plan.startsOn && <button className="text-button back-to-today" onClick={() => onChange(today)} disabled={disabled}>Back to today</button>}
   </nav>;
 }
