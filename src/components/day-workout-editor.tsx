@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { DayWorkoutMutationInput, TodayResponse, TrainingBlock, WorkoutLibraryEntry } from "@/lib/contracts";
 import { RequestError } from "@/lib/client/api";
 import { dateLabel } from "@/lib/client/format";
+import { isTrainingWorkoutKind } from "@/lib/workout-kinds";
 import { Modal } from "@/components/ui";
 import styles from "./day-workout-editor.module.css";
 
@@ -55,7 +56,8 @@ export function DayWorkoutEditor({ date, blocks, revision, workoutLibrary, edita
   const submitting = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const activeKeys = new Set(blocks.map((block) => block.blockKey));
-  const choices = workoutLibrary.filter((entry) => !activeKeys.has(entry.key));
+  // Change workout offers training workouts only; an extra such as a class is added beside the day's workout.
+  const choices = workoutLibrary.filter((entry) => !activeKeys.has(entry.key) && (intent?.type !== "replace" || isTrainingWorkoutKind(entry.kind)));
   const selected = workoutLibrary.find((entry) => entry.key === selectedKey);
 
   useEffect(() => {

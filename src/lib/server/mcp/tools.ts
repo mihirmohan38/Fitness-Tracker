@@ -8,7 +8,7 @@ import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/serv
 import { z } from "zod";
 
 import type { BlockOnePlan } from "@/data/block-1";
-import { addCalendarDays, assertIsoDate, calendarDayName, calendarDaysBetween } from "@/lib/week-schedule";
+import { addCalendarDays, assertIsoDate, calendarDayName, calendarDaysBetween, sundayOnOrBefore } from "@/lib/week-schedule";
 
 import {
   DAILY_LIMITS, entryCaloriesSchema, foodEntryIdSchema, foodLabelSchema, macroGramsSchema, stepsCountSchema, targetCaloriesSchema, targetMacroGramsSchema,
@@ -52,10 +52,6 @@ const planObject = z.record(z.string(), z.unknown()).describe("The complete plan
 const MAX_REPORT_DAYS = 14;
 
 /** The Sunday that starts the calendar week containing `date`. */
-function sundayOf(date: string): string {
-  return addCalendarDays(date, -WEEKDAYS.indexOf(calendarDayName(date).toLowerCase() as (typeof WEEKDAYS)[number]));
-}
-
 function planSummary(plan: BlockOnePlan) {
   return {
     id: plan.id, name: plan.name, version: plan.version, startsOn: plan.startsOn, totalWeeks: plan.totalWeeks, timezone: plan.timezone,
@@ -63,6 +59,7 @@ function planSummary(plan: BlockOnePlan) {
     swappableDays: WEEKDAYS.filter((day) => plan.movement?.[day]?.length),
     rotations: (plan.rotations ?? []).map((rotation) => ({ day: rotation.day, variants: rotation.variants.map((block) => block.key) })),
     ...(plan.queue ? { queue: plan.queue.map((block) => block.key) } : {}),
+    ...(plan.extras ? { extras: plan.extras.map((block) => block.key) } : {}),
   };
 }
 
@@ -88,7 +85,7 @@ const getWeekSchedule = defineTool({
   }),
   annotations: READ,
   run: async ({ weekStart }, profileId, runtime) => {
-    const start = weekStart ?? sundayOf(await runtime.getTodayDate(profileId));
+    const start = weekStart ?? sundayOnOrBefore(await runtime.getTodayDate(profileId));
     return jsonResult(await runtime.getWeekSchedule(profileId, start));
   },
 });
@@ -159,7 +156,7 @@ const getPlanFormat = defineTool({
 const validatePlanTool = defineTool({
   name: "validate_plan",
   title: "Check a plan",
-  description: "Check a training plan against every rule save_plan enforces, without saving anything. Returns `{ valid: true, summary }` with the workouts on each weekday, the swappable days, the rotations and, for a queue plan, the queue in order, or `{ valid: false, issues }` listing every problem. Fix every issue and validate again before saving.",
+  description: "Check a training plan against every rule save_plan enforces, without saving anything. Returns `{ valid: true, summary }` with the plan's `startsOn` (filled in when the plan leaves it out), the workouts on each weekday, the swappable days, the rotations, for a queue plan the queue in order, and any extras, or `{ valid: false, issues }` listing every problem. Fix every issue and validate again before saving.",
   inputSchema: z.object({ plan: planObject }),
   annotations: READ,
   run: async ({ plan }) => {
@@ -175,7 +172,7 @@ const validatePlanTool = defineTool({
 const savePlan = defineTool({
   name: "save_plan",
   title: "Save a plan",
-  description: "Save a training plan for the person and make it their active plan at once. Before calling it: (1) call get_plan_format if you have not read it in this conversation; (2) call validate_plan and fix every issue; (3) show the person the plan, or what changed, in plain words and get their explicit confirmation to save it. Every revision needs a new `id` and a new `version`: saved plans never change, so different content under an existing `id` is refused with PLAN_CONFLICT. Days the person already recorded keep the plan they were trained under; untouched days from the later of `startsOn` and today follow the new plan. Returns the saved plan's id, name and version.",
+  description: "Save a training plan for the person and make it their active plan at once. Before calling it: (1) call get_plan_format if you have not read it in this conversation; (2) call validate_plan and fix every issue; (3) show the person the plan, or what changed, in plain words and get their explicit confirmation to save it. Every revision needs a new `id` and a new `version`: saved plans never change, so different content under an existing `id` is refused with PLAN_CONFLICT. Leave out `startsOn` to start the plan on the day it is saved. Days the person already recorded keep the plan they were trained under; untouched days from the later of `startsOn` and today follow the new plan. Returns the saved plan's id, name, version, startsOn and time zone.",
   inputSchema: z.object({ plan: planObject }),
   annotations: SAVE,
   run: async ({ plan }, profileId, runtime) => {

@@ -1143,7 +1143,7 @@ export function getWeeklyReport(from: string, to: string, suppliedDb?: TrainingD
  * stored day keeps the plan it was trained under.
  */
 export function publishProgram(input: unknown, suppliedDb?: TrainingDatabase, suppliedToday?: string): ReturnType<typeof getProgram> {
-  const plan = validatePlan(input);
+  const plan = validatePlan(input, { today: suppliedToday });
   const planJson = JSON.stringify(plan);
   const db = readyDb(suppliedDb);
   db.$client.transaction(() => {

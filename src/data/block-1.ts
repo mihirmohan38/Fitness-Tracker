@@ -49,6 +49,12 @@ export interface BlockOnePlan {
    * one not done for longest (see `nextQueueWorkout`). Absent on a weekly plan.
    */
   queue?: PlanBlock[];
+  /**
+   * Workouts with no weekday and no place in the queue. They never appear on
+   * their own; the person adds one to a date with Add workout. Absent when the
+   * plan has none.
+   */
+  extras?: PlanBlock[];
 }
 
 export interface PlanRotationDefinition {

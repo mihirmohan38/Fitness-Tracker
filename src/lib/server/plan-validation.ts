@@ -9,7 +9,7 @@ import { z } from "zod";
 import type { BlockOnePlan, PlanBlock } from "@/data/block-1";
 import { noBaseline } from "@/data/baselines";
 import type { PrescriptionActivity } from "@/lib/contracts";
-import { assertIsoDate, calendarDayName } from "@/lib/week-schedule";
+import { assertIsoDate, calendarDayName, planToday, sundayOnOrBefore } from "@/lib/week-schedule";
 
 import { createSessionPrescription, parseSessionPrescription } from "./session-prescription";
 import { editableTargetSchema, exerciseGuidanceSchema } from "./validation";
@@ -27,6 +27,8 @@ export const FLEXIBILITY_HOLDS = 8;
 export const MAX_ROUNDS = 30;
 /** A queue plan lists 1 to this many workouts. */
 export const MAX_QUEUE = 12;
+/** A plan lists at most this many extras. */
+export const MAX_EXTRAS = 12;
 
 export class PlanValidationError extends Error {
   readonly code = "INVALID_PLAN";
@@ -117,7 +119,7 @@ const planSchema = z.object({
   id: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,79}$/, "must be lowercase letters, digits, dots, dashes or underscores"),
   name: text(120),
   version: text(60),
-  startsOn: isoDate,
+  startsOn: isoDate.optional(),
   totalWeeks: z.number().int().min(1).max(104),
   timezone: z.string().max(64).optional(),
   calibrationWeeks: z.array(z.number().int().min(1).max(104)).max(104).default([]),
@@ -126,6 +128,7 @@ const planSchema = z.object({
   rotations: z.array(z.object({ day: weekday, variants: z.array(block).min(2).max(8) }).strict()).max(7).default([]),
   pinnedVariants: z.record(isoDate, key).default({}),
   queue: z.array(block).min(1).max(MAX_QUEUE).optional(),
+  extras: z.array(block).min(1).max(MAX_EXTRAS).optional(),
 }).strict();
 
 function activityProblems(path: string, candidate: PlanBlock): string[] {
@@ -143,7 +146,8 @@ function activityProblems(path: string, candidate: PlanBlock): string[] {
   return problems;
 }
 
-type ParsedPlan = z.infer<typeof planSchema>;
+/** A parsed plan once `startsOn` is known: given, or filled in by `withStart`. */
+type ParsedPlan = z.infer<typeof planSchema> & { startsOn: string };
 
 /** Keys that move in a week swap on `day`: the listed ones, plus the whole rotation when one variant is listed. */
 function movableOn(plan: ParsedPlan, day: Weekday, rotationByDay: Map<Weekday, string[]>): Set<string> {
@@ -202,6 +206,23 @@ function queueProblems(plan: ParsedPlan): string[] {
   return problems;
 }
 
+/** An extra is only ever added by hand, so it cannot also be planned on a day, in a rotation or in the queue. */
+function extrasProblems(plan: ParsedPlan): string[] {
+  if (!plan.extras) return [];
+  const problems: string[] = [];
+  const keys = plan.extras.map((item) => item.key);
+  if (new Set(keys).size !== keys.length) problems.push("extras: each workout must have a different key.");
+  const planned = new Set([
+    ...WEEKDAYS.flatMap((day) => (plan.schedule[day] ?? []).map((item) => item.key)),
+    ...plan.rotations.flatMap((rotation) => rotation.variants.map((item) => item.key)),
+    ...(plan.queue ?? []).map((item) => item.key),
+  ]);
+  for (const item of new Set(keys)) {
+    if (planned.has(item)) problems.push(`extras: "${item}" is already planned on a weekday, in a rotation or in the queue; an extra is only added by hand.`);
+  }
+  return problems;
+}
+
 function crossChecks(plan: ParsedPlan): string[] {
   const problems: string[] = [];
   if (calendarDayName(plan.startsOn) !== "Sunday") problems.push("startsOn must be a Sunday; program weeks run Sunday to Saturday.");
@@ -253,6 +274,8 @@ function crossChecks(plan: ParsedPlan): string[] {
   problems.push(...movementConsistencyProblems(plan, rotationByDay), ...rotationProblems(plan));
   for (const item of plan.queue ?? []) define(`queue.${item.key}`, item as PlanBlock);
   problems.push(...queueProblems(plan));
+  for (const item of plan.extras ?? []) define(`extras.${item.key}`, item as PlanBlock);
+  problems.push(...extrasProblems(plan));
 
   for (const [date, variant] of Object.entries(plan.pinnedVariants)) {
     const day = calendarDayName(date).toLowerCase() as Weekday;
@@ -281,6 +304,7 @@ export function unstartableWorkouts(plan: BlockOnePlan): string[] {
     ...WEEKDAYS.flatMap((day) => (plan.schedule[day] ?? []).map((block) => [`schedule.${day}.${block.key}`, block] as const)),
     ...(plan.rotations ?? []).flatMap((rotation) => rotation.variants.map((block) => [`rotations.${rotation.day}.${block.key}`, block] as const)),
     ...(plan.queue ?? []).map((block) => [`queue.${block.key}`, block] as const),
+    ...(plan.extras ?? []).map((block) => [`extras.${block.key}`, block] as const),
   ];
   const checked = new Set<string>();
   const problems: string[] = [];
@@ -296,14 +320,31 @@ export function unstartableWorkouts(plan: BlockOnePlan): string[] {
   return problems;
 }
 
+export interface ValidatePlanOptions {
+  /** Today in the plan's zone; defaults to the clock (or TRAINING_LOG_TEST_TODAY). */
+  today?: string;
+  /** The instant `today` is taken from when `today` is not given. */
+  now?: Date;
+}
+
+/**
+ * A plan may leave out `startsOn`: it then starts on the day it is saved, and
+ * week 1 is the Sunday-to-Saturday program week holding that day.
+ */
+function withStart(plan: z.infer<typeof planSchema>, options: ValidatePlanOptions): ParsedPlan {
+  if (plan.startsOn) return { ...plan, startsOn: plan.startsOn };
+  const today = options.today ?? planToday({ timezone: plan.timezone }, options.now);
+  return { ...plan, startsOn: sundayOnOrBefore(today) };
+}
+
 /**
  * Returns the normalized plan or throws PlanValidationError listing every
  * problem. The result always carries `movement` and `rotations`, so none of
- * Block 1's legacy defaults apply to it. It carries `queue` only when the
- * input has one, so a weekly plan saved before queues existed still compares
+ * Block 1's legacy defaults apply to it. It carries `queue` and `extras` only
+ * when the input has them, so a plan saved before they existed still compares
  * equal when it is saved again.
  */
-export function validatePlan(input: unknown): BlockOnePlan {
+export function validatePlan(input: unknown, options: ValidatePlanOptions = {}): BlockOnePlan {
   if (nestedDeeperThan(input, MAX_PLAN_DEPTH)) throw new PlanValidationError([`The plan is nested too deeply (more than ${MAX_PLAN_DEPTH} levels).`]);
   let size: number;
   try { size = Buffer.byteLength(JSON.stringify(input) ?? ""); } catch { throw new PlanValidationError(["The plan is not valid JSON."]); }
@@ -313,11 +354,11 @@ export function validatePlan(input: unknown): BlockOnePlan {
   if (!parsed.success) {
     throw new PlanValidationError(parsed.error.issues.slice(0, 20).map((issue) => `${issue.path.join(".") || "plan"}: ${issue.message.replace(/\.$/, "")}.`));
   }
-  const problems = crossChecks(parsed.data);
+  const plan = withStart(parsed.data, options);
+  const problems = crossChecks(plan);
   if (problems.length) throw new PlanValidationError(problems);
 
-  const plan = parsed.data;
-  const { queue: _queue, ...rest } = plan; // eslint-disable-line @typescript-eslint/no-unused-vars
+  const { queue: _queue, extras: _extras, ...rest } = plan; // eslint-disable-line @typescript-eslint/no-unused-vars
   const normalized = {
     ...rest,
     timezone: plan.timezone ?? "America/Chicago",
@@ -325,6 +366,7 @@ export function validatePlan(input: unknown): BlockOnePlan {
     movement: Object.fromEntries(WEEKDAYS.flatMap((day) => plan.movement[day]?.length ? [[day, plan.movement[day]!]] : [])),
     rotations: plan.rotations.map((rotation) => ({ day: rotation.day, variants: rotation.variants.map(withBaselines) })),
     ...(plan.queue ? { queue: plan.queue.map(withBaselines) } : {}),
+    ...(plan.extras ? { extras: plan.extras.map(withBaselines) } : {}),
   } as BlockOnePlan;
   const unstartable = unstartableWorkouts(normalized);
   if (unstartable.length) throw new PlanValidationError(unstartable);

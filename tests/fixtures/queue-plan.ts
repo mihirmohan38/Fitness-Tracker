@@ -37,3 +37,9 @@ export const queuePlanInput = {
     saturday: [mobility],
   },
 };
+
+/** An extra: a workout with no day and no place in the queue, added by hand on days it happens. */
+export const sportExtra = {
+  key: "sport", name: "Sport", kind: "class", category: "optional", required: false, estimatedMinutes: 60, summary: "Tennis or Muay Thai, when you play",
+  activities: [{ key: "sport_session", name: "Tennis or Muay Thai", type: "sport", optional: false }],
+};

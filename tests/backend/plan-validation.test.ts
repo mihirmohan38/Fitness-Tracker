@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { blockOnePlan } from "@/data/block-1";
+import { programWorkoutLibrary } from "@/lib/server/day-prescription";
 import { PlanValidationError, unstartableWorkouts, validatePlan } from "@/lib/server/plan-validation";
 import { movableDates, planRotations, releaseCutoff, resolvedBlocksForDate, rotationVariantBefore } from "@/lib/week-schedule";
 
 import { customPlanInput } from "../fixtures/custom-plan";
-import { queuePlanInput } from "../fixtures/queue-plan";
+import { queuePlanInput, sportExtra } from "../fixtures/queue-plan";
 
 const clone = () => structuredClone(customPlanInput) as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 const rejects = (mutate: (plan: Record<string, any>) => void, pattern: RegExp) => { // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -193,6 +194,33 @@ test("a revision releases stored days from the later of its start and today in e
   assert.equal(releaseCutoff(singapore, chicago, instant), "2026-12-14", "moving from Chicago to Singapore");
   assert.equal(releaseCutoff(chicago, null, instant), "2026-12-13", "no plan was active");
   assert.equal(releaseCutoff({ ...chicago, startsOn: "2026-12-20" }, singapore, instant), "2026-12-20", "a plan that starts later");
+});
+
+test("a plan without startsOn starts in the program week of the day it is saved", () => {
+  const { startsOn: _queueStart, ...undatedQueue } = structuredClone(queuePlanInput); // eslint-disable-line @typescript-eslint/no-unused-vars
+  assert.equal(validatePlan(undatedQueue, { today: "2026-12-12" }).startsOn, "2026-12-06", "a Saturday belongs to the week that began the Sunday before");
+  assert.equal(validatePlan(undatedQueue, { today: "2026-12-13" }).startsOn, "2026-12-13", "on a Sunday the plan starts that day");
+  // 18:00 UTC on Saturday 12 December is already Sunday 13 December in Singapore.
+  const instant = new Date("2026-12-12T18:00:00Z");
+  assert.equal(validatePlan(undatedQueue, { now: instant }).startsOn, "2026-12-13", "today is taken in the plan's zone");
+  assert.equal(validatePlan({ ...undatedQueue, timezone: "America/Chicago" }, { now: instant }).startsOn, "2026-12-06");
+
+  const { startsOn: _weeklyStart, ...undatedWeekly } = clone(); // eslint-disable-line @typescript-eslint/no-unused-vars
+  assert.equal(validatePlan(undatedWeekly, { today: "2026-12-16" }).startsOn, "2026-12-13", "a weekly plan may leave it out too");
+  assert.equal(validatePlan(queuePlanInput, { today: "2027-01-05" }).startsOn, "2026-12-13", "a given startsOn is kept");
+});
+
+test("extras are workouts with no day that can be added to any day", () => {
+  const plan = validatePlan({ ...queuePlanInput, extras: [sportExtra] });
+  assert.deepEqual(plan.extras?.map((block) => block.key), ["sport"]);
+  assert.deepEqual(programWorkoutLibrary(plan).map((entry) => entry.key).sort(), ["legs", "pull", "push", "sport"], "an extra is in the library whatever its kind");
+  assert.equal(validatePlan(queuePlanInput).extras, undefined, "a plan without extras is stored without the field");
+  assert.ok(validatePlan({ ...clone(), extras: [sportExtra] }), "a weekly plan can have extras too");
+
+  rejects((plan) => { plan.extras = []; }, /^extras/);
+  rejects((plan) => { plan.extras = [sportExtra, sportExtra]; }, /extras: each workout must have a different key/);
+  rejects((plan) => { plan.extras = [plan.schedule.monday[0]]; }, /extras: "push" is already planned/);
+  rejects((plan) => { plan.extras = [{ ...sportExtra, activities: [] }]; }, /extras\.0\.activities/);
 });
 
 test("oversized and non-object input is rejected", () => {

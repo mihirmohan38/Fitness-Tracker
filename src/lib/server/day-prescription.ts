@@ -8,8 +8,9 @@ import type {
   PlanBlockSnapshot,
   WorkoutLibraryEntry,
 } from "@/lib/contracts";
+import { TRAINING_WORKOUT_KINDS } from "@/lib/workout-kinds";
 
-const ELIGIBLE_KINDS = new Set(["strength", "running", "skill"]);
+const ELIGIBLE_KINDS = TRAINING_WORKOUT_KINDS;
 const KIND_RANK = new Map([["strength", 0], ["running", 1], ["skill", 2]]);
 const MAX_SLOTS = 60;
 const MAX_CHANGES = 500;
@@ -99,10 +100,15 @@ export function dayEditKeys(stored: unknown): string[] {
   return parseDayWorkoutPrescription(stored)?.slots.map((slot) => slot.effective.key) ?? [];
 }
 
+/**
+ * The workouts Add workout and Change workout offer: the plan's training
+ * workouts, plus its extras whatever their kind, since an extra exists only
+ * to be added by hand.
+ */
 export function programWorkoutLibrary(plan: BlockOnePlan): WorkoutLibraryEntry[] {
   const byKey = new Map<string, WorkoutLibraryEntry>();
-  for (const block of [...Object.values(plan.schedule).flat(), ...(plan.rotations ? plan.rotations.flatMap((rotation) => rotation.variants) : plan.lowerVariants ?? []), ...(plan.queue ?? [])]) {
-    if (!ELIGIBLE_KINDS.has(block.kind)) continue;
+  const planned = [...Object.values(plan.schedule).flat(), ...(plan.rotations ? plan.rotations.flatMap((rotation) => rotation.variants) : plan.lowerVariants ?? []), ...(plan.queue ?? [])];
+  for (const block of [...planned.filter((item) => ELIGIBLE_KINDS.has(item.kind)), ...(plan.extras ?? [])]) {
     const snapshot = cloneBlock(block);
     const existing = byKey.get(snapshot.key);
     if (existing && !isDeepStrictEqual(existing, snapshot)) fail(`Program workout ${snapshot.key} has conflicting definitions.`);
@@ -167,6 +173,7 @@ export function applyDayWorkoutOperation(
     if (!target) fail("Workout slot was not found.");
     if (target.provenance.kind === "added" || target.effective.category !== "main") fail("Only the planned main workout can be changed.");
     if (!target.original || !ELIGIBLE_KINDS.has(target.original.kind)) fail("Only a scheduled training workout can be changed.");
+    if (!ELIGIBLE_KINDS.has(chosen!.kind)) fail("Only a training workout can take the place of a planned one; add this one instead.");
     if (!options.isPristine(target)) fail("This workout has started and can no longer be changed.");
     if (next.slots.some((slot) => slot.effective.key === chosen!.key)) fail("That workout is already active on this date.");
     const original = target.original;

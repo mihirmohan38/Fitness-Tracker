@@ -12,6 +12,8 @@ import {
   aQueueShowsTheNextWorkoutTodayAndNothingOnUntrainedPastDays,
   choosingADifferentQueueWorkoutFollowsLongestSinceDone,
   switchingBetweenWeeklyAndQueuePlansKeepsRecordedDays,
+  aPlanWithoutAStartDateStartsOnTheDayItIsSaved,
+  anExtraIsAddedOnlyOnTheDaysItHappens,
   aFixedRotationDayShowsTheSameVariantInTheWeekAndToday,
   aPlanReadFromTheAppCanBeSavedAgain,
   aRevisionStartingLaterKeepsEarlierDaysOnTheOldPlan,
@@ -69,4 +71,6 @@ describe("a custom plan on SQLite", () => {
   test("choosing a different queue workout follows longest since done", () => choosingADifferentQueueWorkoutFollowsLongestSinceDone(repository));
   test("a past queue day keeps its workout after later completions", () => aPastQueueDayKeepsItsWorkoutAfterLaterCompletions(repository));
   test("switching between weekly and queue plans keeps recorded days", () => switchingBetweenWeeklyAndQueuePlansKeepsRecordedDays(repository));
+  test("a plan without a start date starts on the day it is saved", () => aPlanWithoutAStartDateStartsOnTheDayItIsSaved(repository));
+  test("an extra is added only on the days it happens", () => anExtraIsAddedOnlyOnTheDaysItHappens(repository));
 });

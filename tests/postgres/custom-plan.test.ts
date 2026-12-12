@@ -14,6 +14,8 @@ import {
   aQueueShowsTheNextWorkoutTodayAndNothingOnUntrainedPastDays,
   choosingADifferentQueueWorkoutFollowsLongestSinceDone,
   switchingBetweenWeeklyAndQueuePlansKeepsRecordedDays,
+  aPlanWithoutAStartDateStartsOnTheDayItIsSaved,
+  anExtraIsAddedOnlyOnTheDaysItHappens,
   aFixedRotationDayShowsTheSameVariantInTheWeekAndToday,
   aPlanReadFromTheAppCanBeSavedAgain,
   aRevisionStartingLaterKeepsEarlierDaysOnTheOldPlan,
@@ -73,6 +75,8 @@ test("a completed queue workout ends the day and the next day moves on", options
 test("choosing a different queue workout follows longest since done", options, () => scenario(choosingADifferentQueueWorkoutFollowsLongestSinceDone));
 test("a past queue day keeps its workout after later completions", options, () => scenario(aPastQueueDayKeepsItsWorkoutAfterLaterCompletions));
 test("switching between weekly and queue plans keeps recorded days", options, () => scenario(switchingBetweenWeeklyAndQueuePlansKeepsRecordedDays));
+test("a plan without a start date starts on the day it is saved", options, () => scenario(aPlanWithoutAStartDateStartsOnTheDayItIsSaved));
+test("an extra is added only on the days it happens", options, () => scenario(anExtraIsAddedOnlyOnTheDaysItHappens));
 
 /**
  * The test driver stores a text parameter cast to jsonb as a JSON string

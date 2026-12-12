@@ -47,6 +47,11 @@ export function calendarDayName(date: string): string {
   return DAY_NAMES[new Date(`${date}T00:00:00Z`).getUTCDay()];
 }
 
+/** The Sunday that begins the Sunday-to-Saturday week holding `date`. */
+export function sundayOnOrBefore(date: string): string {
+  return addCalendarDays(date, -DAY_NAMES.indexOf(calendarDayName(date) as (typeof DAY_NAMES)[number]));
+}
+
 export const DEFAULT_TIME_ZONE = "America/Chicago";
 
 /**

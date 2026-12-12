@@ -24,6 +24,9 @@ const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "frida
 /** How a queue plan picks the day's workout, in the owner's words. */
 export const QUEUE_RULE = "The workout you have not done for longest comes up next. Days you do not train are not counted as missed.";
 
+/** What an extra is, in the owner's words. */
+const EXTRAS_RULE = "Never planned on a day. On a day you do one, choose it with Add workout on Today.";
+
 function Workout({ block }: { block: PlanBlock }) {
   return <section className={styles.block}><h3>{block.name}{!block.required ? " (optional)" : ""}</h3><p className="muted small">{block.summary}</p>{block.setupNotes && <p className="small" style={{ marginTop: 8 }}>{block.setupNotes}</p>}<ol className={styles.prescriptions}>{block.activities.map((activity) => <li key={activity.key}><strong>{activity.name}</strong>{target(activity)}{activity.loadReference && <p className="muted small">Starting reference: {activity.loadReference.label ?? (activity.loadReference.mode === "bodyweight" ? "Bodyweight" : activity.loadReference.mode === "no_load" ? "No load" : `${activity.loadReference.mode === "added_weight" ? "+" : ""}${activity.loadReference.value}${activity.loadReference.valueMax ? `–${activity.loadReference.valueMax}` : ""} ${activity.loadReference.unit ?? ""}`)}</p>}</li>)}</ol>{block.kind === "flexibility" && <><p className="small">Two full rounds of eight holds. Hold for 30 seconds, then 15 seconds to rest and prepare; the next hold starts automatically.</p><ol className={styles.prescriptions}>{(block.activities[0].details?.holds as { name: string; side: string | null }[]).map((hold, i) => <li key={i}>{hold.name}{hold.side ? `, ${hold.side}` : ""}</li>)}</ol></>}</section>;
 }
@@ -37,6 +40,7 @@ export function Program({ canSignOut = false, timeZone }: { canSignOut?: boolean
   const week = plan ? Math.floor((Date.parse(date) - Date.parse(plan.startsOn)) / 604800000) + 1 : 1;
   const rotations = data?.rotations ?? [];
   const queue = plan?.queue ?? [];
+  const extras = plan?.extras ?? [];
   const rotationFor = (day: string) => rotations.find((rotation) => rotation.day === day);
   // A rotation day lists every variant, then the day's other workouts.
   const dayWorkouts = (day: string): PlanBlock[] => {
@@ -58,6 +62,11 @@ export function Program({ canSignOut = false, timeZone }: { canSignOut?: boolean
       {weekdays.length > 0 && <section className={styles.section} aria-labelledby={queue.length ? "fixed-title" : undefined}>
         {queue.length > 0 && <h2 id="fixed-title" className={styles.sectionTitle}>Fixed to a weekday</h2>}
         {weekdays.map((day) => <details className={styles.day} key={day} open={!queue.length && day === currentDay}><summary><strong>{day[0].toUpperCase() + day.slice(1)}</strong><span>{(plan.schedule[day] ?? []).filter((block) => block.category === "main").map((block) => block.name).join(", ")}</span></summary><div className={styles.dayContents}>{rotationFor(day) && <p className={styles.notice}>{rotationNotice(rotationFor(day)!)}</p>}{dayWorkouts(day).map((block) => <Workout key={block.key} block={block} />)}</div></details>)}
+      </section>}
+      {extras.length > 0 && <section className={styles.section} aria-labelledby="extras-title">
+        <h2 id="extras-title" className={styles.sectionTitle}>Add when you want</h2>
+        <p className={styles.notice}>{EXTRAS_RULE}</p>
+        {extras.map((block) => <details className={styles.day} key={block.key}><summary><strong>{block.name}</strong><span>{block.estimatedMinutes > 0 ? `${block.estimatedMinutes} min` : block.summary}</span></summary><div className={styles.dayContents}><Workout block={block} /></div></details>)}
       </section>}
     </>}
   </PageShell>;

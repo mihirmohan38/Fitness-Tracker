@@ -4,7 +4,7 @@ import type { BlockOnePlan } from "@/data/block-1";
 import type { BlockMutationInput, DayWorkoutMutationInput, DayWorkoutPrescription, HistoryResponse, TodayResponse, TrainingBlock, WeekAdjustmentInput, WeekAdjustmentResponse, WeekScheduleResponse, WeeklyReportResponse } from "@/lib/contracts";
 
 import { CUSTOM_WEEK, customPlanInput } from "./custom-plan";
-import { queuePlanInput } from "./queue-plan";
+import { queuePlanInput, sportExtra } from "./queue-plan";
 
 /** The repository operations the scenarios need, so the same behaviour is asserted for SQLite and PostgreSQL. */
 export interface PlanRepository {
@@ -389,4 +389,45 @@ export async function switchingBetweenWeeklyAndQueuePlansKeepsRecordedDays(repos
   assert.equal((await repository.today("2026-12-16")).program.version, "v2");
   assert.deepEqual(keys(await repository.today("2026-12-16")), ["pull_heavy"]);
   assert.deepEqual(keys(await repository.today("2026-12-18")), ["legs_heavy"]);
+}
+
+export async function aPlanWithoutAStartDateStartsOnTheDayItIsSaved(repository: PlanRepository): Promise<void> {
+  pinToday("2026-12-17");
+  const { startsOn: _startsOn, ...undated } = queuePlanInput; // eslint-disable-line @typescript-eslint/no-unused-vars
+  const { program } = await repository.publish({ ...undated, id: "ppl-queue-undated" });
+  assert.equal(program.startsOn, "2026-12-13", "week 1 is the program week that holds the day it was saved");
+
+  const today = await repository.today("2026-12-17");
+  assert.equal(today.program.id, "ppl-queue-undated");
+  assert.equal(today.program.weekNumber, 1);
+  assert.equal(today.mainBlock?.blockKey, "push", "the queue starts on the day the plan is saved");
+  assert.deepEqual(keys(await repository.today("2026-12-15")), ["mobility"], "an earlier day of that week has nothing to make up");
+  assert.equal((await repository.today("2026-12-20")).program.weekNumber, 2);
+}
+
+export async function anExtraIsAddedOnlyOnTheDaysItHappens(repository: PlanRepository): Promise<void> {
+  pinToday("2026-12-14");
+  await repository.publish({ ...queuePlanInput, id: "ppl-queue-extras", extras: [sportExtra] });
+
+  const monday = await repository.today("2026-12-14");
+  assert.deepEqual(keys(monday), ["mobility", "push"], "an extra never appears on its own");
+  assert.ok(monday.workoutLibrary.some((entry) => entry.key === "sport"), "an extra can be chosen whatever its kind");
+  assert.ok((await repository.week("2026-12-13")).days.every((day) => !day.anchoredBlocks.some((block) => block.key === "sport")));
+  await assert.rejects(
+    repository.editDay("2026-12-14", { expectedRevision: monday.dayWorkoutRevision, operation: { type: "replace", slotId: monday.mainBlock!.daySlotId, workoutKey: "sport" } }),
+    /training workout/,
+    "an extra is added beside the day's workout, not in place of it",
+  );
+
+  const added = await repository.editDay("2026-12-14", { expectedRevision: monday.dayWorkoutRevision, operation: { type: "add", workoutKey: "sport" } });
+  const sport = added.optionalBlocks.find((block) => block.blockKey === "sport");
+  assert.equal(sport?.dayProvenance.kind, "added");
+  assert.equal(added.mainBlock?.blockKey, "push", "the queue workout stays next");
+  assert.deepEqual(added.progress, { requiredCompleted: 0, requiredTotal: 1 }, "an extra is never required work");
+  await repository.mutate(sport!.id, { action: "start" });
+  await repository.mutate(sport!.id, { action: "complete" });
+
+  pinToday("2026-12-15");
+  assert.equal((await repository.today("2026-12-15")).mainBlock?.blockKey, "push", "an extra does not move the queue on");
+  assert.deepEqual((await repository.today("2026-12-14")).completedBlocks.map((block) => block.blockKey), ["sport"]);
 }
