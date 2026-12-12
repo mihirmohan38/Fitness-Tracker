@@ -114,7 +114,7 @@ The current production URL and client settings follow Supabase guidance:
 - Shared transaction pooler on port 6543 for serverless traffic.
 - `prepare: false`, because transaction mode does not support prepared statements.
 - A module/global client reused by warm Vercel instances.
-- Vercel and Supabase are both in the US West region.
+- Vercel functions run in `sin1` (Singapore), next to the Supabase project in `ap-southeast-1`. Keep `vercel.json` `regions` in the database's region: every query and session check is a round trip, so a function in another region adds that distance to each one (sfo1 against Singapore made every read about 1.1 s).
 
 Keep `max: 1` only for the query-batching benchmark so the effect of fewer round trips is measurable. Before declaring the production hardening complete, verify Fluid Compute and move to Vercel's supported `pg` plus `attachDatabasePool` lifecycle. Supabase explicitly warns that persistent `postgres.js` sockets may go stale when a serverless instance freezes. If Fluid Compute cannot be used, add a short liveness timeout, recycle the client on timeout, and retry only connection-establishment failures once. Never retry an ambiguous mutation after it may have reached Postgres.
 
