@@ -97,9 +97,10 @@ button { border:0; }
 .plain-list > li:last-child { border-bottom:0; }
 .empty-plan { padding:16px 0; border-top:1px solid var(--line-strong); border-bottom:1px solid var(--line); font-size:.9375rem; }
 .empty-plan-label { margin-bottom:4px; color:var(--ink-muted); font-size:.75rem; font-weight:650; letter-spacing:.12em; text-transform:uppercase; }
-.notice { padding:14px 16px; border-left:3px solid var(--action); background:#edf4ff; border-radius:0 6px 6px 0; font-size:.9375rem; }
-.notice.error { border-color:var(--danger); background:#fff2f1; }
-.notice.warning { border-color:var(--timing); background:#fff7e9; }
+/* A left rule on the canvas, not a light card: notice text stays ink on the dark canvas. Error and warning tint only the rule. */
+.notice { padding:12px 0 12px 14px; border-left:2px solid var(--line-strong); background:transparent; color:var(--ink); font-size:.9375rem; }
+.notice.error { border-color:var(--danger); }
+.notice.warning { border-color:var(--timing); }
 .empty-state { padding:24px 0; display:grid; gap:12px; justify-items:start; }
 .loading { min-height:200px; display:flex; gap:10px; align-items:center; justify-content:center; color:var(--muted); }
 .loading-dot { width:8px; height:8px; border-radius:50%; background:var(--action); }
