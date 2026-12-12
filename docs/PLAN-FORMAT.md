@@ -1,6 +1,6 @@
 # Training plan format
 
-Last updated: 2026-12-11 (queue plans).
+Last updated: 2026-12-12 (plans without a start date, extras).
 
 This is the reference for writing a training plan as JSON. It is enough to
 write a valid plan from scratch without reading the code. Every rule marked
@@ -32,6 +32,12 @@ In both styles:
   done inside it, in order.
 - A **program week** runs Sunday to Saturday. Week 1 starts on `startsOn`,
   which must be a Sunday. Week numbers count on from there.
+- **`startsOn` is optional.** Leave it out and the plan starts on the day it
+  is saved: the server sets `startsOn` to the Sunday that begins that week, in
+  the plan's `timezone`, and stores it with the plan. Saved on Saturday
+  2026-12-12, the plan gets `startsOn: "2026-12-06"`, so that Saturday is in
+  week 1 and week 2 starts the next day. Give `startsOn` only when the plan
+  must begin on a later week.
 - A **key** is a short identifier such as `pull_heavy`. Workout keys and
   activity keys appear in record ids and URLs.
 - **Today** is the current date in the plan's `timezone`.
@@ -80,7 +86,8 @@ workout to any workout in the plan (Today, `Change workout`), add a second one
 (`Add workout`), and restore the planned one. Once the chosen workout is
 complete, next-up follows it like any other completion. The one-day edit's own
 rules apply: only a `main` workout of kind `strength`, `running` or `skill`
-can be changed, only those kinds can be chosen or added, and past dates
+can be changed, only those kinds can be chosen or added (plus any
+[extra](#extras), which can only be added), and past dates
 cannot be changed, so a session that was not logged on its day cannot be
 added later.
 
@@ -101,8 +108,9 @@ Enforced:
 - A workout key is either in the queue or in `schedule`, not both.
 
 Weeks still run Sunday to Saturday from `startsOn` for week numbers and
-Review. `totalWeeks`, `calibrationWeeks` and `timezone` mean what they mean in
-a weekly plan.
+Review. A queue plan usually leaves `startsOn` out: it starts on the day it is
+saved, and earlier days of that week show nothing to make up. `totalWeeks`,
+`calibrationWeeks` and `timezone` mean what they mean in a weekly plan.
 
 ### Complete example: queue plan
 
@@ -170,6 +178,33 @@ days the person trains; an optional Mobility routine is on every day.
 }
 ```
 
+## Extras
+
+`extras` lists workouts the person does now and then, on days nobody can plan:
+a tennis game, a Muay Thai class. An extra never appears on a day by itself.
+On a day they do one, they choose it with `Add workout` on Today; it is added
+beside the day's workouts as optional work and never counts as required.
+Program lists extras under "Add when you want".
+
+```text
+"extras": [ <Sport workout> ]
+```
+
+- An extra can be any kind, including `class` and `recovery`: unlike planned
+  workouts, every extra is offered by `Add workout`.
+- An extra cannot take the place of a planned workout (`Change workout`)
+  unless its kind is `strength`, `running` or `skill`.
+- Completing an extra does not move a queue on, unless the extra has the key
+  of a queue workout, which the validator refuses.
+- Weekly and queue plans can both have extras.
+
+Enforced:
+
+- `extras` lists 1–12 workouts, each with a different key, with the same
+  fields and rules as any other workout.
+- An extra's key is not used in `schedule`, a rotation or `queue`: a workout
+  is either planned or an extra.
+
 ## Saving a plan
 
 A plan is saved for one profile and becomes that profile's active plan at
@@ -214,7 +249,7 @@ accepted and ignored (see [Activity fields](#activity-fields)).
 | `id` | string | yes | | 1–80 characters: lowercase letters, digits, `.`, `-`, `_`; starts with a letter or digit. Names this exact plan within the profile; see [Revising a plan](#revising-a-plan). |
 | `name` | string | yes | | 1–120 characters after trimming. Shown on Program and Review. |
 | `version` | string | yes | | 1–60 characters after trimming. Shown on Program. |
-| `startsOn` | string | yes | | A real `YYYY-MM-DD` date that is a Sunday. |
+| `startsOn` | string | no | The Sunday of the week the plan is saved in | A real `YYYY-MM-DD` date that is a Sunday. Leave it out to start the plan on the day it is saved. |
 | `totalWeeks` | integer | yes | | 1–104. Used for "Week N of M". |
 | `timezone` | string | no | `"America/Chicago"` | An IANA time zone name the server knows, up to 64 characters. |
 | `calibrationWeeks` | integer[] | no | `[]` | Each 1–104 and not above `totalWeeks`; up to 104 entries. Those weeks are labelled "Calibration". |
@@ -223,11 +258,12 @@ accepted and ignored (see [Activity fields](#activity-fields)).
 | `rotations` | array | no | `[]` | Up to 7 rotations. See [Rotations](#rotations). |
 | `pinnedVariants` | object | no | `{}` | `YYYY-MM-DD` date → variant key. See [Pinned variants](#pinned-variants). |
 | `queue` | array | no | | 1–12 workouts with no fixed weekday. Makes this a queue plan; see [Queue plans](#queue-plans). Cannot be combined with `movement`, `rotations` or `pinnedVariants`. |
+| `extras` | array | no | | 1–12 workouts that are only ever added by hand. See [Extras](#extras). |
 
 ## Workout fields
 
-A workout appears in `schedule.<weekday>`, as a rotation variant, or in
-`queue`.
+A workout appears in `schedule.<weekday>`, as a rotation variant, in
+`queue`, or in `extras`.
 
 | Field | Type | Required | Constraints (enforced) |
 | --- | --- | --- | --- |
@@ -504,7 +540,10 @@ shows it as "Follows a different plan".
 
 Things to know when revising:
 
-- Keep `startsOn` to keep the week numbers. With a `startsOn` later than
+- Keep `startsOn` to keep the week numbers. Leaving it out starts week 1
+  again in the week the revision is saved; in a weekly plan, earlier days of
+  that week with no stored day then show the new plan's workouts as planned
+  work. With a `startsOn` later than
   today, stored days before it keep the old plan, and a date before it with
   no stored day returns `404 BEFORE_PROGRAM_START`; the app shows "Plan not
   started" for it.
@@ -786,5 +825,7 @@ before.
 | `movement: a queue plan has no fixed training days to swap; remove movement.` | Queue plans have no week swaps. |
 | `rotations: a queue plan cannot have rotations; list every workout that takes turns in queue instead.` | Move the variants into `queue`. |
 | `pinnedVariants: a queue plan has no rotations to pin; remove pinnedVariants.` | Remove the pins. |
+| `extras: each workout must have a different key.` | Two extras share a key. |
+| `extras: "push" is already planned on a weekday, in a rotation or in the queue; ...` | A workout is either planned or an extra. Use a different key for the extra. |
 | `calibrationWeeks: week 9 is beyond totalWeeks.` | Calibration weeks must be within the plan. |
 | `The plan is too large (N bytes; the limit is 200000).` | Shorten the plan. |
