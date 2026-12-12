@@ -3,18 +3,25 @@
 import { useRef, useState, type FormEvent } from "react";
 
 import type { DailyNumbersDay, DailyNumbersResponse, StepsRecord } from "@/lib/daily-numbers";
-import { request, useResource } from "@/lib/client/api";
+import { dailyNumbersResourceUrl, request, useResource } from "@/lib/client/api";
 import { dailyLine, dailyTable, hasDailyNumbers, parseStepsInput, shortDayLabel } from "@/lib/client/daily-numbers";
 import { dateLabel } from "@/lib/client/format";
 import { Modal } from "@/components/ui";
 import styles from "./daily-numbers.module.css";
 
+export interface DailyNumbersResource {
+  data: DailyNumbersResponse | null;
+  setData: (data: DailyNumbersResponse) => void;
+  error: string;
+}
+
 /**
  * Today's one quiet line of daily numbers. A separate request from /api/today,
- * so Today's own read is unchanged; if it fails, nothing is shown.
+ * so Today's own read is unchanged; if it fails, nothing is shown. Today makes
+ * the request itself, so it starts with the day's read instead of after it.
  */
-export function DailyNumbersLine({ date }: { date: string }) {
-  const { data, setData, error } = useResource<DailyNumbersResponse>(`/api/daily?from=${date}&to=${date}`);
+export function DailyNumbersLine({ date, resource }: { date: string; resource: DailyNumbersResource }) {
+  const { data, setData, error } = resource;
   const [editing, setEditing] = useState(false);
   const day = data && data.from === date ? data.days[0] : null;
   if (error || !data || !day || !hasDailyNumbers(day, data.targets)) return null;
@@ -51,7 +58,7 @@ function StepsDialog({ date, day, onClose, onSaved }: { date: string; day: Daily
 
 /** The weekly Review's compact table. Shown only when the range has a target or a value; a failed request shows nothing. */
 export function DailyNumbersTable({ from, to }: { from: string; to: string }) {
-  const { data, error } = useResource<DailyNumbersResponse>(`/api/daily?from=${from}&to=${to}`);
+  const { data, error } = useResource<DailyNumbersResponse>(dailyNumbersResourceUrl(from, to));
   const table = !error && data && data.from === from && data.to === to ? dailyTable(data) : null;
   if (!table) return null;
   return <section className={styles.review} aria-labelledby="daily-numbers-title">

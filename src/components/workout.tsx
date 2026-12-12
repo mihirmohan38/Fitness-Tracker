@@ -3,8 +3,9 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
-import type { JsonValue, ProgramSummary, SessionPrescriptionOperation, SessionPrescriptionResponse, SetEntry, SetWriteResponse, TrainingBlock } from "@/lib/contracts";
-import { request, RequestError, useNow, useResource } from "@/lib/client/api";
+import type { JsonValue, ProgramSummary, SessionPrescriptionOperation, SessionPrescriptionResponse, SetEntry, SetWriteResponse, TodayResponse, TrainingBlock } from "@/lib/contracts";
+import { request, RequestError, todayResourceUrl, useNow, useResource } from "@/lib/client/api";
+import { primedResources } from "@/lib/client/primed-resources";
 import { clock, completedSummary, exerciseDone, resultLabel, target } from "@/lib/client/format";
 import { carryDraft, draftFor, editDraft, initialDrafts, loadModes, mergeSet, numberOrNull, preloadDraft, restElapsed, restoredRest, type SetDraft, type WorkoutRest } from "@/lib/client/workout-state";
 import { ErrorNotice, Icon, Loading, Modal } from "@/components/ui";
@@ -175,7 +176,12 @@ function WorkoutEditor({ initial }: { initial: BlockResponse }) {
   async function finish(action: "complete" | "partial" | "replace") {
     if (saving.current) return;
     saving.current = true; setBusy(true); setError("");
-    try { await request(`/api/blocks/${encodeURIComponent(block.id)}`, { action, note, ...(action === "replace" ? { replacement: { activityType: sport.trim(), durationSeconds: Math.round(Number(sportMinutes) * 60), note } } : {}) }); router.push(`/?date=${initial.date}`); }
+    try {
+      const day = await request<TodayResponse>(`/api/blocks/${encodeURIComponent(block.id)}`, { action, note, ...(action === "replace" ? { replacement: { activityType: sport.trim(), durationSeconds: Math.round(Number(sportMinutes) * 60), note } } : {}) });
+      // The response is this day's Today: hand it over so Today shows it without reading it again.
+      primedResources.prime(todayResourceUrl(day.date), day);
+      router.push(`/?date=${initial.date}`);
+    }
     catch (reason) { setError((reason as Error).message); saving.current = false; setBusy(false); }
   }
   function showReview() { setDrawer(false); setEditing(null); setReview(true); }

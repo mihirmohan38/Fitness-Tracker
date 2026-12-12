@@ -133,8 +133,13 @@ test('workout records band, original units, RIR and explicit rest; finish remain
   await page.getByRole('button', { name: 'Review and finish', exact: true }).click();
   await expect(page.getByRole('dialog')).toContainText(/RIR/i);
   await expect(page.getByRole('button', { name: 'Finish Upper A', exact: true })).toHaveCount(0);
+  // Finishing returns this day's Today; Today shows it instead of reading it again.
+  const todayReads: string[] = [];
+  page.on('request', (sent) => { const url = new URL(sent.url()); if (url.pathname === '/api/today') todayReads.push(url.search); });
   await page.getByRole('button', { name: 'Finish as partial', exact: true }).click();
   await expect(page).toHaveURL(`/?date=${date}`);
+  await expect(page.getByRole('button', { name: 'Preview Upper A', exact: true })).toContainText('partial');
+  expect(todayReads).toEqual([]);
 
   const block = await readBlock(request, date, 'upper_a');
   expect(block.status).toBe('partial');

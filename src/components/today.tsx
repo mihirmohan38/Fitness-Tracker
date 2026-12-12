@@ -3,7 +3,8 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import type { TodayResponse, TrainingBlock } from "@/lib/contracts";
-import { request, useResource } from "@/lib/client/api";
+import { dailyNumbersResourceUrl, request, todayResourceUrl, useResource } from "@/lib/client/api";
+import type { DailyNumbersResponse } from "@/lib/daily-numbers";
 import { blockHref, dateLabel, target, todayIn } from "@/lib/client/format";
 import { ErrorNotice, Loading, Modal, Navigation, ResourceError } from "@/components/ui";
 import { TrainingWeek } from "@/components/training-week";
@@ -16,7 +17,9 @@ import styles from "./today.module.css";
 /** `initialDate` is the `?date=` the page was opened with; otherwise today is this device's date in the plan's `timeZone`. */
 export function Today({ initialDate, timeZone }: { initialDate?: string; timeZone?: string }) {
   const [date, setDate] = useState(() => initialDate ?? todayIn(timeZone));
-  const { data, setData, error, errorCode, reload } = useResource<TodayResponse>(`/api/today?date=${date}`);
+  const { data, setData, error, errorCode, reload } = useResource<TodayResponse>(todayResourceUrl(date));
+  // Read alongside the day, not after it renders, so the two requests overlap.
+  const dailyNumbers = useResource<DailyNumbersResponse>(dailyNumbersResourceUrl(date));
   const [preview, setPreview] = useState<TrainingBlock | null>(null);
   const [workoutIntent, setWorkoutIntent] = useState<DayWorkoutIntent | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -24,7 +27,7 @@ export function Today({ initialDate, timeZone }: { initialDate?: string; timeZon
   const [saveNotice, setSaveNotice] = useState("");
   const router = useRouter();
   function chooseDate(next: string) { setPreview(null); setWorkoutIntent(null); setSaveError(""); setSaveNotice(""); setDate(next); router.replace(`/?date=${next}`, { scroll: false }); }
-  async function reloadDay() { const result = await request<TodayResponse>(`/api/today?date=${date}`); setData(result); setPreview(null); }
+  async function reloadDay() { const result = await request<TodayResponse>(todayResourceUrl(date)); setData(result); setPreview(null); }
   async function refreshScheduleDay() {
     setPreview(null); setSaveError(""); setSaveNotice("");
     try { await reloadDay(); }
@@ -53,7 +56,7 @@ export function Today({ initialDate, timeZone }: { initialDate?: string; timeZon
     {saveNotice && <p className={styles.saveNotice} role="status">{saveNotice}</p>}
     {saveError && <ErrorNotice message={saveError} retry={() => { setSaveError(""); reload(); }} />}
     {error ? <ResourceError message={error} code={errorCode} retry={reload} /> : !currentData ? <Loading /> : <>
-      <section className={styles.titleArea} aria-labelledby="today-title"><h1 id="today-title">Today.</h1><p><strong>{currentData.progress.requiredCompleted}</strong> of {currentData.progress.requiredTotal} required blocks complete</p><DailyNumbersLine date={date} /></section>
+      <section className={styles.titleArea} aria-labelledby="today-title"><h1 id="today-title">Today.</h1><p><strong>{currentData.progress.requiredCompleted}</strong> of {currentData.progress.requiredTotal} required blocks complete</p><DailyNumbersLine date={date} resource={dailyNumbers} /></section>
       <section className={styles.rail} aria-label="Today's training blocks">
         {currentData.mainBlock ? <BlockCard block={currentData.mainBlock} current start={start} preview={setPreview} busy={busy} editWorkout={editableDay ? setWorkoutIntent : undefined} /> : <div className={styles.emptyState}><h2>Required work is recorded</h2><p>Review completed blocks below.</p></div>}
         {currentData.laterBlocks.map((block) => <BlockCard key={block.id} block={block} start={start} preview={setPreview} busy={busy} editWorkout={editableDay ? setWorkoutIntent : undefined} />)}

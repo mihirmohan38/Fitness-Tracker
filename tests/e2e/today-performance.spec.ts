@@ -67,6 +67,21 @@ test("Today initializes the day and week from one API resource", async ({ page }
   if (process.env.E2E_SERVER_MODE === "production") await expect.poll(() => requestsTo(DAILY).length).toBe(1);
 });
 
+test("Today asks for daily numbers without waiting for the day to arrive", async ({ page }) => {
+  const heldDays: Route[] = [];
+  const isDayRead = (url: URL) => url.pathname === DAY_AND_WEEK;
+  await page.route(isDayRead, (route) => { heldDays.push(route); });
+  const dailyRequest = page.waitForRequest((sent) => new URL(sent.url()).pathname === DAILY);
+
+  await page.goto("/?date=2026-09-07");
+  await dailyRequest;
+  expect(heldDays.length).toBeGreaterThan(0);
+
+  await Promise.all(heldDays.map((route) => route.continue()));
+  await page.unroute(isDayRead);
+  await expect(page.getByRole("button", { name: "Start Upper A", exact: true })).toBeVisible();
+});
+
 for (const failure of ["never answers", "fails"] as const) {
   test(`Today renders and stays usable when daily numbers ${failure}`, async ({ page }) => {
     const held: Route[] = [];

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ApiError } from "@/lib/contracts";
+import { primedResources } from "@/lib/client/primed-resources";
 
 export class RequestError extends Error {
   constructor(message: string, public status: number, public code?: string) {
@@ -100,18 +101,40 @@ export async function settleLatestRequest<T>(
   }
 }
 
+/** The Today read for one day. A mutation that returns that day primes it under this URL. */
+export function todayResourceUrl(date: string): string {
+  return `/api/today?date=${date}`;
+}
+
+export function dailyNumbersResourceUrl(from: string, to: string = from): string {
+  return `/api/daily?from=${from}&to=${to}`;
+}
+
+/**
+ * Reads `url` when it changes or on reload(). A response primed for `url` just
+ * before this screen opened (see primed-resources) is shown instead of the
+ * first read; reload() always reads.
+ */
 export function useResource<T>(url: string) {
-  const [data, setData] = useState<T | null>(null);
+  const [data, setData] = useState<T | null>(() => primedResources.peek<T>(url) ?? null);
   const [error, setError] = useState("");
   const [errorCode, setErrorCode] = useState<string | undefined>(undefined);
   const [revision, setRevision] = useState(0);
   const coordinator = useRef(createLatestRequestCoordinator());
+  const primedUrl = useRef<string | null>(data === null ? null : url);
   const reload = useCallback(() => {
     setError("");
     setErrorCode(undefined);
     setRevision((n) => n + 1);
   }, []);
   useEffect(() => {
+    // The primed value stands in for the first read of its own URL only. The
+    // ref is kept while that holds, so a development double effect skips too.
+    if (primedUrl.current !== url || revision > 0) primedUrl.current = null;
+    if (primedUrl.current === url) {
+      primedResources.consume(url);
+      return;
+    }
     const ticket = coordinator.current.begin();
     void settleLatestRequest(
       request<T>(url),
