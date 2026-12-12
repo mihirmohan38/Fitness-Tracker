@@ -57,6 +57,23 @@ function context(userId: string, options?: ProductionRepositoryOptions): Context
 function inTransaction(parent: Context, sql: QuerySql): Context { return { ...parent, sql }; }
 function query(ctx: Context, label: ProductionQueryLabel): QuerySql { ctx.onQuery?.(label); return ctx.sql; }
 
+/** Stores a day's not-yet-stored planned blocks in one statement, however many there are. */
+async function insertPlannedBlocks(ctx: Context, label: ProductionQueryLabel, dayId: string, date: string, keys: readonly string[]): Promise<void> {
+  if (keys.length === 0) return;
+  await query(ctx, label)`
+    insert into blocks (user_id,id,day_id,block_key,status)
+    select ${ctx.userId}::uuid, planned.id, ${dayId}, planned.block_key, 'not_started'
+    from unnest(${ctx.sql.array(keys.map((key) => virtualBlockId(date, key)))}::text[], ${ctx.sql.array(keys)}::text[]) as planned(id, block_key)
+  `;
+}
+
+/** Deletes blocks in one statement. Fewer deleted than asked means the day changed while saving. */
+async function deleteBlocks(ctx: Context, label: ProductionQueryLabel, ids: readonly string[], stale: () => Error): Promise<void> {
+  if (ids.length === 0) return;
+  const deleted = await query(ctx, label)`delete from blocks where user_id=${ctx.userId}::uuid and id = any(${ctx.sql.array(ids)}::text[]) returning id` as Row[];
+  if (deleted.length !== ids.length) throw stale();
+}
+
 export const textDate = (value: unknown): string | null => value == null ? null : String(value instanceof Date ? value.toISOString() : value).slice(0, 10);
 const iso = (value: unknown): string | null => value == null ? null : new Date(String(value)).toISOString();
 const parse = <T>(value: unknown, fallback: T): T => { if (value == null) return fallback; if (typeof value === "object") return value as T; try { return JSON.parse(String(value)) as T; } catch { return fallback; } };
@@ -128,11 +145,14 @@ async function reconcileDay(ctx: Context, plan: BlockOnePlan, date: string, mapp
   const expected = new Set(resolved.map((item) => item.block.key));
   const knownMovable = new Set<string>(allMovableKeys(plan));
   const existing = await query(ctx, "day-write")`select b.*, exists(select 1 from sets s where s.user_id=b.user_id and s.block_id=b.id) as has_sets, exists(select 1 from activities a where a.user_id=b.user_id and a.block_id=b.id) as has_activities from blocks b where b.user_id=${ctx.userId}::uuid and b.day_id=${dayId}` as Row[];
-  for (const row of existing) { if (expected.has(row.block_key) || !knownMovable.has(row.block_key)) continue; if (!pristine(row)) throw new Error("Training already started or recorded."); const deleted = await query(ctx, "day-write")`delete from blocks where user_id=${ctx.userId}::uuid and id=${row.id} returning id` as Row[]; if (deleted.length !== 1) throw new Error("The week changed while saving."); }
+  const unplanned = existing.filter((row) => !expected.has(row.block_key) && knownMovable.has(row.block_key));
+  if (unplanned.some((row) => !pristine(row))) throw new Error("Training already started or recorded.");
+  await deleteBlocks(ctx, "day-write", unplanned.map((row) => String(row.id)), () => new Error("The week changed while saving."));
   const after = await query(ctx, "day-write")`select block_key from blocks where user_id=${ctx.userId}::uuid and day_id=${dayId}` as Row[];
   const present = new Set(after.map((row) => row.block_key));
   const queued = new Set(queueKeys(plan));
-  for (const item of resolved) { if (present.has(item.block.key) || (queued.has(item.block.key) && item.block.key !== materializeKey)) continue; const id = virtualBlockId(date, item.block.key); await query(ctx, "day-write")`insert into blocks (user_id,id,day_id,block_key,status) values (${ctx.userId}::uuid,${id},${dayId},${item.block.key},'not_started')`; }
+  const missing = resolved.map((item) => item.block.key).filter((key) => !present.has(key) && (!queued.has(key) || key === materializeKey));
+  await insertPlannedBlocks(ctx, "day-write", dayId, date, missing);
   return { dayId, resolved };
 }
 
@@ -580,23 +600,13 @@ export async function mutateDayWorkouts(userId: string, date: string, input: Day
 
     const nextKeys = new Set(next.slots.map((slot) => slot.effective.key));
     const removedKeys = new Set(snapshot.slots.map((slot) => slot.effective.key).filter((key) => !nextKeys.has(key)));
-    for (const key of removedKeys) {
-      const row = rowsByKey.get(key);
-      if (!row) continue;
-      if (!pristine(row)) throw new Error("This workout has started and can no longer be changed.");
-      const deleted = await query(tx, "mutation")`delete from blocks where user_id=${ctx.userId}::uuid and id=${row.id} returning id` as Row[];
-      if (deleted.length !== 1) throw new StaleDayError();
-    }
+    const removedRows = [...removedKeys].flatMap((key) => rowsByKey.get(key) ?? []);
+    if (removedRows.some((row) => !pristine(row))) throw new Error("This workout has started and can no longer be changed.");
+    await deleteBlocks(tx, "mutation", removedRows.map((row) => String(row.id)), () => new StaleDayError());
     const currentKeys = new Set(snapshot.slots.map((slot) => slot.effective.key));
     // A queue workout chosen for the date lives in the edit until it is started; a stored row would outlast a restore.
     const queued = new Set(queueKeys(storedPlan));
-    for (const key of nextKeys) {
-      if (currentKeys.has(key) || rowsByKey.has(key) || queued.has(key)) continue;
-      await query(tx, "mutation")`
-        insert into blocks (user_id,id,day_id,block_key,status)
-        values (${ctx.userId}::uuid,${virtualBlockId(date, key)},${day.id},${key},'not_started')
-      `;
-    }
+    await insertPlannedBlocks(tx, "mutation", String(day.id), date, [...nextKeys].filter((key) => !currentKeys.has(key) && !rowsByKey.has(key) && !queued.has(key)));
 
     const activeOverride = next.slots.some((slot) => slot.provenance.kind !== "prescribed");
     const updated = await query(tx, "mutation")`

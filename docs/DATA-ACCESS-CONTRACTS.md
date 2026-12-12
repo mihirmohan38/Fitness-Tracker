@@ -84,6 +84,25 @@ days. Each MCP request also makes one profile lookup
 (`profiles.auth_user_id`), as `requireUser()` does for API requests.
 `tests/backend/profile-scope.test.ts` checks which functions each tool calls.
 
+## Write budgets
+
+The saves a workout makes have PostgreSQL statement budgets in
+`tests/postgres/write-budget.test.ts`, counted as round trips with `begin`
+included:
+
+| Save | Budget | Must not grow with |
+|---|---:|---|
+| Start a workout (`POST /api/blocks/[id]`, `start`) | 17 | blocks on the day |
+| Record a new set (`POST /api/sets`) | 3 | sets already recorded |
+| Edit a set (`POST /api/sets` with `id`) | 5 | |
+| Finish a workout (`POST /api/blocks/[id]`, `complete`) | 6 | sets recorded |
+
+Finishing includes the three-query Today read the response returns. The
+workout screen hands that response to Today, so Today does not read it again.
+Store or delete a day's blocks with one statement for the whole set, never one
+per block. A change that needs more statements raises the budget in the test
+on purpose.
+
 ## Required test coverage
 
 `tests/backend/read-route-inventory.test.ts` discovers GET route files and
